@@ -1,0 +1,26 @@
+# Credentials - NEVER COMMIT
+arduino/BusDisplay/credentials.h
+
+# Build artifacts
+*.bin
+*.elf
+*.hex
+build/
+
+# TinyGo/Go
+*.o
+*.a
+go.sum
+
+# macOS
+.DS_Store
+
+# Arduino build files
+arduino/BusDisplay/build/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

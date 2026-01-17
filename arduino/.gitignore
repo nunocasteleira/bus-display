@@ -1,0 +1,7 @@
+# Git ignore for Arduino project
+credentials.h
+*.bin
+*.elf
+*.hex
+build/
+.DS_Store

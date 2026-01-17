@@ -1,0 +1,402 @@
+# Bus Display Project - Session Notes
+
+**Date:** 2026-01-17  
+**Hardware:** M5Stack PaperS3 (ESP32-S3R8)  
+**Display:** 4.7" E-ink (EPD_ED047TC1, 960x540, parallel interface)
+
+## Project Goal
+Build a real-time bus timetable display using Go (attempted) then Arduino, showing bus stop schedules on the e-ink screen with API data.
+
+---
+
+## Hardware Configuration
+
+### M5Stack PaperS3 Specifications
+- **MCU:** ESP32-S3 (dual-core, 240MHz, 8MB PSRAM)
+- **Display:** EPD_ED047TC1 (4.7", 960x540 pixels)
+- **Connectivity:** WiFi, BT 5.0 LE
+- **USB:** Serial/JTAG via `/dev/tty.usbmodem1101`
+
+### Pin Mappings
+
+#### E-Paper Display (EPD_ED047TC1)
+| Signal | GPIO | Purpose |
+|--------|------|---------|
+| DB0-7 | 6,14,7,12,9,11,8,10 | 8-bit parallel data bus |
+| SPV | 17 | Start pulse vertical |
+| CKV | 18 | Clock vertical |
+| XSTL (STH) | 13 | Start pulse horizontal |
+| XLE (OE) | 15 | Latch enable / Output enable |
+| PWR | 45 | Power control |
+
+#### Peripherals
+| Device | Interface | Pins | Notes |
+|--------|-----------|------|-------|
+| GT911 (Touch) | I2C | SDA=41, SCL=42, INT=48 | Capacitive touch |
+| BM8563 (RTC) | I2C | SDA=41, SCL=42, INT=48 | Real-time clock |
+| BMI270 (IMU) | I2C | SDA=41, SCL=42 | 6-axis motion sensor |
+| Battery ADC | Analog | GPIO3 | Battery voltage monitoring |
+| Buzzer | PWM | GPIO21 | Audio feedback |
+| SD Card | SPI | CS=47, SCK=39, MOSI=38, MISO=40 | Storage |
+| USB Detection | Digital | GPIO5 | USB power detect (>0.2V) |
+
+#### Grove Port (HC1.25-4P)
+| Pin | GPIO | Function |
+|-----|------|----------|
+| Black | GND | Ground |
+| Red | 3V3 | Power |
+| Yellow | 1 | Custom I/O |
+| White | 2 | Custom I/O |
+
+---
+
+## Development Journey
+
+### Attempt 1: TinyGo (Failed)
+**Why we tried:** Go is a great language, TinyGo compiles to microcontrollers.
+
+**Issues encountered:**
+1. ✅ TinyGo installed and working
+2. ✅ Code compiled successfully
+3. ❌ **Boot issue:** Device wouldn't run after flash
+4. ✅ **Solution:** Flash mode must be `dio` not `dout`
+5. ✅ **Solution:** Must press power button after flashing to boot
+6. ❌ **Critical blocker:** TinyGo lacks ESP32-S3 LCD I80 peripheral driver needed for e-ink display
+
+**Flash command that worked:**
+```bash
+tinygo build -target=esp32s3 -o main.bin main.go
+esptool --chip=esp32s3 --port /dev/tty.usbmodem1101 write-flash 0x0000 main.bin -ff 80m -fm dio
+```
+
+**Key learning:** E-paper displays need hardware-accelerated parallel bus (LCD I80 peripheral) for proper timing. Bit-banging GPIO is too slow.
+
+### Attempt 2: Arduino/C++ (Success! ✅)
+
+**Setup steps:**
+```bash
+# Install Arduino CLI
+brew install arduino-cli
+
+# Configure board URLs
+arduino-cli config add board_manager.additional_urls \
+  https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/arduino/package_m5stack_index.json \
+  https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+# Install cores and libraries
+arduino-cli core update-index
+arduino-cli core install m5stack:esp32
+arduino-cli lib install M5GFX M5Unified
+
+# Compile & upload
+cd arduino/BusDisplay
+arduino-cli compile --fqbn m5stack:esp32:m5stack_papers3 .
+arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem1101 .
+```
+
+**First successful sketch:** Simple "Hello from Arduino!" text displayed on e-ink screen.
+
+---
+
+## Important Discoveries
+
+### 1. M5Stack PaperS3 Boot Behavior
+- After flashing, device does NOT auto-boot
+- **Must press power button** to start the program
+- Double-press power = turn off (when USB connected)
+- Single-press = turn on
+
+### 2. Flash Mode Requirements
+- ESP32-S3 on PaperS3 requires `dio` flash mode
+- Using `dout` causes boot failures
+- This applies to both TinyGo and Arduino uploads
+
+### 3. Display Driver Architecture
+The e-ink display uses:
+- **Hardware:** ESP32-S3's LCD I80 parallel interface
+- **Libraries:** M5GFX (graphics) + EPDiy-derived driver
+- **Power sequence:** OE high → PWR high → SPV high (with delays)
+- **Waveforms:** Complex LUT tables for black/white/gray transitions
+
+### 4. E-ink Display Characteristics
+- **Refresh time:** ~2-3 seconds for full screen
+- **Ghosting:** Partial updates can cause ghosting, full refresh clears it
+- **Power:** Low power when static, higher during refresh
+- **Lifespan:** Limited refresh cycles (~millions)
+
+---
+
+## Current Working Code
+
+**Location:** `/Users/ctw01569/Repositories/github/bus-display/arduino/BusDisplay/BusDisplay.ino`
+
+```cpp
+#include <M5Unified.h>
+
+void setup() {
+  auto cfg = M5.config();
+  M5.begin(cfg);
+
+  M5.Display.fillScreen(TFT_WHITE);
+  M5.Display.setTextColor(TFT_BLACK);
+  M5.Display.setTextSize(3);
+  M5.Display.setCursor(50, 50);
+  M5.Display.println("Bus Display");
+  
+  M5.Display.setTextSize(2);
+  M5.Display.setCursor(50, 120);
+  M5.Display.println("M5Stack PaperS3");
+  M5.Display.setCursor(50, 150);
+  M5.Display.println("Hello from Arduino!");
+
+  M5.Display.drawRect(40, 40, 400, 200, TFT_BLACK);
+  M5.Display.display();
+}
+
+void loop() {
+  M5.update();
+  delay(1000);
+}
+```
+
+---
+
+## WiFi Configuration ✅
+
+### Setup Structure
+WiFi credentials are stored separately from code to keep them secure and out of version control.
+
+**File Structure:**
+```
+arduino/BusDisplay/
+├── BusDisplay.ino           # Main sketch
+├── credentials.h             # YOUR credentials (gitignored)
+└── credentials.h.example     # Template for others
+```
+
+### How to Configure WiFi Credentials
+
+**Method 1: Create from template**
+```bash
+cd arduino/BusDisplay
+cp credentials.h.example credentials.h
+nano credentials.h  # Edit with your WiFi details
+```
+
+**Method 2: Create directly**
+```bash
+cd arduino/BusDisplay
+cat > credentials.h << 'EOF'
+// WiFi credentials - This file is in .gitignore
+#define WIFI_SSID "YourNetworkName"
+#define WIFI_PASSWORD "YourPassword"
+EOF
+```
+
+**Method 3: Edit existing file**
+```bash
+nano arduino/BusDisplay/credentials.h
+# or
+open -a TextEdit arduino/BusDisplay/credentials.h
+```
+
+### File Format
+```cpp
+// WiFi credentials - This file is in .gitignore
+#define WIFI_SSID "YourNetworkName"
+#define WIFI_PASSWORD "YourPassword"
+```
+
+### How It's Used in Code
+```cpp
+#include "credentials.h"
+
+void setup() {
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // ...
+}
+```
+
+### Important Notes
+
+1. **Git Protection**
+   - `credentials.h` is in `.gitignore` and won't be committed
+   - `credentials.h.example` is tracked as a template
+   - Never commit real credentials!
+
+2. **WiFi Requirements**
+   - **2.4GHz only** - ESP32 doesn't support 5GHz WiFi
+   - Check your router broadcasts on 2.4GHz band
+   - Common naming: "NetworkName" (2.4GHz) vs "NetworkName-5G" (5GHz)
+
+3. **Troubleshooting WiFi**
+   - **Status 1 (WL_NO_SSID_AVAIL)**: Network not found
+     - Verify SSID is exactly correct (case-sensitive!)
+     - Ensure router broadcasts on 2.4GHz
+     - Move device closer to router
+   - **Status 4 (WL_CONNECT_FAILED)**: Wrong password
+     - Double-check password in credentials.h
+   - **Status 6 (WL_DISCONNECTED)**: Connection lost
+     - Check signal strength (should be > -80 dBm)
+     - Verify router stability
+
+4. **Serial Debugging**
+   Monitor WiFi connection status:
+   ```bash
+   arduino-cli monitor -p /dev/tty.usbmodem1101 -c baudrate=115200
+   ```
+   
+   Shows:
+   - SSID being connected to
+   - Connection attempts (dots)
+   - IP address on success
+   - Error status codes on failure
+
+5. **Updating Credentials**
+   After editing `credentials.h`:
+   ```bash
+   cd arduino/BusDisplay
+   arduino-cli compile --fqbn m5stack:esp32:m5stack_papers3 .
+   arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem1101 .
+   ```
+   Then press the power button to reboot.
+
+### Display Output on Success
+When WiFi connects successfully, the screen shows:
+- ✅ "WiFi Connected!"
+- SSID: Your network name
+- IP: Local IP address (e.g., 192.168.1.100)
+- Signal: Strength in dBm (e.g., -45 dBm = excellent)
+- Channel: WiFi channel number
+
+### Current Status
+- ✅ WiFi setup complete
+- ✅ Successfully connected to "NOS_6D36"
+- ✅ Credentials securely stored in gitignored file
+- ✅ Serial debugging available
+- ✅ Connection monitoring every 10 seconds
+
+---
+
+## Next Steps
+
+### Phase 1: WiFi & API Integration
+- [x] Connect to WiFi network ✅
+- [ ] Identify bus API (TfL, TransitApp, local authority)
+- [ ] Make HTTP requests to fetch bus times
+- [ ] Parse JSON response
+
+### Phase 2: Display Layout Design
+- [ ] Design UI layout (bus stop name, routes, arrival times)
+- [ ] Handle multiple bus stops
+- [ ] Show "live" vs "scheduled" times
+- [ ] Add refresh indicator
+
+### Phase 3: Power Management
+- [ ] Deep sleep between updates
+- [ ] Battery monitoring
+- [ ] Wake on schedule or button press
+
+### Phase 4: Features
+- [ ] Touch interface (GT911)
+- [ ] Settings menu
+- [ ] Multiple stop favorites
+- [ ] Alert for delayed buses
+
+---
+
+## Useful References
+
+### Documentation
+- [M5Stack PaperS3 Docs](https://docs.m5stack.com/en/core/papers3)
+- [M5GFX GitHub](https://github.com/m5stack/M5GFX)
+- [M5Unified GitHub](https://github.com/m5stack/M5Unified)
+- [EPDiy Library](https://github.com/vroland/epdiy) (reference for display driver)
+
+### Arduino Libraries
+- **M5Unified:** Hardware abstraction (display, touch, sensors, power)
+- **M5GFX:** Graphics library with e-ink support
+- **WiFi:** ESP32 WiFi (built-in)
+- **HTTPClient:** For API requests (built-in)
+- **ArduinoJson:** For parsing responses (may need to install)
+
+### Flash Commands
+```bash
+# Arduino (automatic)
+arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem1101 .
+
+# Manual (if needed)
+esptool --chip=esp32s3 --port /dev/tty.usbmodem1101 write-flash 0x0 bootloader.bin
+```
+
+---
+
+## Troubleshooting
+
+### Device won't boot after flash
+- ✅ Press power button once
+- ✅ Check flash mode is `dio` not `dout`
+- ✅ Verify USB cable is data-capable (not power-only)
+
+### Display not updating
+- Screen requires `M5.Display.display()` call to refresh
+- E-ink is slow (~2s), be patient
+- Check power (GPIO45 should be HIGH)
+
+### Arduino compile errors
+- Update core: `arduino-cli core upgrade`
+- Reinstall libs: `arduino-cli lib install M5GFX M5Unified --force`
+- Check board selection: `m5stack:esp32:m5stack_papers3`
+
+### Port not found
+- Replug USB cable
+- Check permissions: `ls -l /dev/tty.usbmodem*`
+- Try different USB port
+
+---
+
+## Tools & Environment
+
+**macOS Setup:**
+- Arduino CLI: `arduino-cli version` → 1.1.2+
+- esptool: `esptool version` → 5.1.0
+- Board: M5Stack ESP32 core 3.2.5
+- Port: `/dev/tty.usbmodem1101`
+
+**Editor:** Any text editor for `.ino` files
+
+**Serial Monitor:**
+```bash
+arduino-cli monitor -p /dev/tty.usbmodem1101 -c baudrate=115200
+```
+
+---
+
+## Learning Resources
+
+### ESP32-S3 Specifics
+- Uses Xtensa LX7 dual-core processor
+- Has native USB (not UART-to-USB like ESP32)
+- PSRAM allows large framebuffers for display
+
+### E-ink Display Technology
+- Bistable (retains image without power)
+- Requires waveforms for pixel transitions
+- Slower than LCD but ultra-low power
+- Best for static or infrequently-changing content
+
+---
+
+## Notes for Next Session
+
+1. **WiFi credentials needed:** SSID and password for testing
+2. **Bus API details:** Which service/city? API key required?
+3. **Design preferences:** Minimalist vs detailed? Colors (black/white/gray)?
+4. **Update frequency:** How often to refresh? (e.g., every 60s, 5 min?)
+5. **Power source:** Battery vs USB? Need power optimization?
+
+---
+
+**Session Status:** ✅ Hardware verified, Arduino working, display functional, WiFi connected  
+**Ready for:** Bus API integration and schedule display  
+**Current Network:** NOS_6D36 (2.4GHz) ✅
