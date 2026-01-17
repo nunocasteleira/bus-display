@@ -169,22 +169,28 @@ WiFi credentials are stored separately from code to keep them secure and out of 
 **File Structure:**
 ```
 bus-display/
-├── BusDisplay.ino               # Main Arduino sketch
-├── credentials.h                 # YOUR credentials (gitignored)
-├── credentials.h.example         # Template for others
-└── PROJECT_NOTES.md             # Documentation
+├── BusDisplay/                      # Arduino sketch folder
+│   ├── BusDisplay.ino              # Main sketch (name must match folder)
+│   ├── credentials.h                # YOUR credentials (gitignored)
+│   └── credentials.h.example        # Template for others
+├── README.md                       # Quick start guide
+└── PROJECT_NOTES.md               # Detailed documentation
 ```
+
+**Why the folder structure?** Arduino requires the sketch file (`.ino`) to be in a folder with the exact same name. This is Arduino's standard convention and cannot be flattened.
 
 ### How to Configure WiFi Credentials
 
 **Method 1: Create from template**
 ```bash
+cd BusDisplay
 cp credentials.h.example credentials.h
 nano credentials.h  # Edit with your WiFi details
 ```
 
 **Method 2: Create directly**
 ```bash
+cd BusDisplay
 cat > credentials.h << 'EOF'
 // WiFi credentials - This file is in .gitignore
 #define WIFI_SSID "YourNetworkName"
@@ -194,9 +200,9 @@ EOF
 
 **Method 3: Edit existing file**
 ```bash
-nano credentials.h
+nano BusDisplay/credentials.h
 # or
-open -a TextEdit credentials.h
+open -a TextEdit BusDisplay/credentials.h
 ```
 
 ### File Format
@@ -252,8 +258,9 @@ void setup() {
    - Error status codes on failure
 
 5. **Updating Credentials**
-   After editing `credentials.h`:
+   After editing `BusDisplay/credentials.h`:
    ```bash
+   cd BusDisplay
    arduino-cli compile --fqbn m5stack:esp32:m5stack_papers3 .
    arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem1101 .
    ```
@@ -276,30 +283,159 @@ When WiFi connects successfully, the screen shows:
 
 ---
 
+## Current Status ✅
+
+**All core features implemented and working!**
+
+### Working Features
+- ✅ WiFi connectivity (2.4GHz)
+- ✅ STCP API integration
+- ✅ Multi-stop monitoring (4 stops)
+- ✅ Auto-cycling display (15s per stop)
+- ✅ Real-time data refresh (30s)
+- ✅ JSON parsing with ArduinoJson
+- ✅ Clean e-ink display layout
+- ✅ Status indicators (On time/Delayed)
+- ✅ WiFi signal monitoring
+- ✅ Last update timestamp
+
+### Current Configuration
+- **Stops Monitored:**
+  1. STLZ1 - Sta. Luzia
+  2. PPR2 - Pça. da República
+  3. AAL2 - Alameda
+  4. TRD1 - Trindade
+
+- **Display Cycle:** 15 seconds per stop
+- **Data Refresh:** 30 seconds
+- **Network:** NOS_6D36 (2.4GHz) ✅
+
+---
+
+## STCP API Integration
+
+### API Details
+- **Base URL:** `https://stcp.pt/api/stops/`
+- **Endpoint:** `{STOP_ID}/realtime`
+- **Method:** GET
+- **Authentication:** None required
+- **Format:** JSON
+
+### Example Response
+```json
+{
+  "stop_id": "STLZ1",
+  "stop_name": "Sta. Luzia",
+  "arrivals": [
+    {
+      "route_short_name": "300",
+      "route_long_name": "",
+      "route_color": "#417DBD",
+      "route_text_color": "#FFFFFF",
+      "trip_headsign": "Aliados - H.S.João",
+      "estimated_arrival_time": "2026-01-17T18:29:58+00:00",
+      "scheduled_arrival_time": null,
+      "delay_minutes": -27,
+      "arrival_minutes": 5,
+      "status": "ON_TIME",
+      "vehicle_id": null,
+      "trip_id": "300_0_3|194|D2|T2|N14"
+    }
+  ],
+  "last_updated": "2026-01-17T18:24:36+00:00",
+  "data_source": "realtime"
+}
+```
+
+### Data Extracted
+- `stop_name` - Display name
+- `arrivals[]` - Array of upcoming buses
+  - `route_short_name` - Bus route number
+  - `trip_headsign` - Destination
+  - `arrival_minutes` - Minutes until arrival
+  - `status` - ON_TIME, DELAYED, etc.
+  - `route_color` - For future color display
+
+### Libraries Used
+- **HTTPClient** - For API requests (built-in)
+- **ArduinoJson** - For parsing JSON responses
+- **WiFi** - For network connectivity (built-in)
+
+### Implementation
+The sketch fetches data for the current stop, parses the JSON, and displays up to 5 upcoming buses. It cycles through all configured stops automatically.
+
+```cpp
+// Configurable stops
+const char* STOPS[] = {"STLZ1", "PPR2", "AAL2", "TRD1"};
+const int NUM_STOPS = 4;
+
+// Timing
+const unsigned long UPDATE_INTERVAL = 30000;   // 30s data refresh
+const unsigned long CYCLE_INTERVAL = 15000;    // 15s per stop
+```
+
+---
+
+## Display Layout
+
+### Screen Sections
+```
+┌─────────────────────────────────────────────┐
+│  STCP Bus Times                  Stop 1/4   │ ← Header
+│  Sta. Luzia (STLZ1)                         │
+├─────────────────────────────────────────────┤
+│  300  Aliados - H.S.João           5 min    │ ← Bus 1
+│  On time                                     │
+├─────────────────────────────────────────────┤
+│  300  Aliados - H.S.João          12 min    │ ← Bus 2
+│  Delayed                                     │
+├─────────────────────────────────────────────┤
+│  ...                                         │
+├─────────────────────────────────────────────┤
+│  Updated: 18:24    WiFi: -45 dBm            │ ← Footer
+└─────────────────────────────────────────────┘
+```
+
+### Font Sizes
+- **Header:** Size 3 (title), Size 2 (stop name)
+- **Route Number:** Size 3 (bold)
+- **Destination:** Size 2
+- **Arrival Time:** Size 4 (emphasis)
+- **Status/Footer:** Size 1
+
+### Colors
+- Background: White
+- Text: Black
+- Separator lines: Black/Light Grey
+
+---
+
 ## Next Steps
 
 ### Phase 1: WiFi & API Integration
 - [x] Connect to WiFi network ✅
-- [ ] Identify bus API (TfL, TransitApp, local authority)
-- [ ] Make HTTP requests to fetch bus times
-- [ ] Parse JSON response
+- [x] Identify bus API (STCP Porto) ✅
+- [x] Make HTTP requests to fetch bus times ✅
+- [x] Parse JSON response ✅
 
 ### Phase 2: Display Layout Design
-- [ ] Design UI layout (bus stop name, routes, arrival times)
-- [ ] Handle multiple bus stops
-- [ ] Show "live" vs "scheduled" times
-- [ ] Add refresh indicator
+- [x] Design UI layout (bus stop name, routes, arrival times) ✅
+- [x] Handle multiple bus stops ✅
+- [x] Show "live" vs "scheduled" times ✅
+- [x] Add refresh indicator ✅
 
-### Phase 3: Power Management
+### Phase 3: Power Management (Optional Future Enhancements)
 - [ ] Deep sleep between updates
 - [ ] Battery monitoring
 - [ ] Wake on schedule or button press
 
-### Phase 4: Features
+### Phase 4: Features (Optional Future Enhancements)
 - [ ] Touch interface (GT911)
 - [ ] Settings menu
 - [ ] Multiple stop favorites
 - [ ] Alert for delayed buses
+- [ ] Route color display
+- [ ] Alternative stop selection
 
 ---
 
@@ -395,6 +531,7 @@ arduino-cli monitor -p /dev/tty.usbmodem1101 -c baudrate=115200
 
 ---
 
-**Session Status:** ✅ Hardware verified, Arduino working, display functional, WiFi connected  
-**Ready for:** Bus API integration and schedule display  
-**Current Network:** NOS_6D36 (2.4GHz) ✅
+**Session Status:** 🎉 **Project Complete!** All core features implemented and working  
+**Current Features:** WiFi connected, STCP API integrated, 4 stops cycling, real-time updates  
+**Current Network:** NOS_6D36 (2.4GHz) ✅  
+**Stops Monitored:** STLZ1, PPR2, AAL2, TRD1 ✅
