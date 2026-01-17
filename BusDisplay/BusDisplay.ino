@@ -264,10 +264,48 @@ void loop() {
   
   unsigned long now = millis();
   
-  // Cycle through stops every 15 seconds
+  // Touch screen control - divide screen into 3 zones
+  auto touch = M5.Touch.getDetail();
+  if (touch.wasPressed()) {
+    int touchX = touch.x;
+    int screenWidth = M5.Display.width();
+    
+    // Left third: Previous stop
+    if (touchX < screenWidth / 3) {
+      currentStopIndex = (currentStopIndex - 1 + NUM_STOPS) % NUM_STOPS;
+      Serial.printf("\n--- Touch: Previous stop -> %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
+      
+      if (fetchBusData()) {
+        displayBusData();
+      }
+      lastCycle = now;  // Reset auto-cycle timer
+    }
+    // Middle third: Refresh current stop
+    else if (touchX < (screenWidth * 2) / 3) {
+      Serial.printf("\n--- Touch: Refresh stop %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
+      
+      if (fetchBusData()) {
+        displayBusData();
+      }
+      lastUpdate = now;  // Reset update timer
+      lastCycle = now;   // Reset cycle timer
+    }
+    // Right third: Next stop
+    else {
+      currentStopIndex = (currentStopIndex + 1) % NUM_STOPS;
+      Serial.printf("\n--- Touch: Next stop -> %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
+      
+      if (fetchBusData()) {
+        displayBusData();
+      }
+      lastCycle = now;  // Reset auto-cycle timer
+    }
+  }
+  
+  // Auto-cycle through stops every 15 seconds
   if (now - lastCycle >= CYCLE_INTERVAL) {
     currentStopIndex = (currentStopIndex + 1) % NUM_STOPS;
-    Serial.printf("\n--- Switching to stop %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
+    Serial.printf("\n--- Auto-cycle to stop %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
     
     if (fetchBusData()) {
       displayBusData();
@@ -287,5 +325,5 @@ void loop() {
     }
   }
   
-  delay(1000);
+  delay(100);  // Reduced delay for more responsive touch
 }
