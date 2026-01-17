@@ -1,5 +1,5 @@
 # Credentials - NEVER COMMIT
-arduino/BusDisplay/credentials.h
+credentials.h
 
 # Build artifacts
 *.bin
@@ -7,16 +7,11 @@ arduino/BusDisplay/credentials.h
 *.hex
 build/
 
-# TinyGo/Go
-*.o
-*.a
-go.sum
-
 # macOS
 .DS_Store
 
 # Arduino build files
-arduino/BusDisplay/build/
+build/
 
 # IDE
 .vscode/

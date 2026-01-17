@@ -128,7 +128,7 @@ The e-ink display uses:
 
 ## Current Working Code
 
-**Location:** `/Users/ctw01569/Repositories/github/bus-display/arduino/BusDisplay/BusDisplay.ino`
+**Location:** `/Users/ctw01569/Repositories/github/bus-display/BusDisplay.ino`
 
 ```cpp
 #include <M5Unified.h>
@@ -168,24 +168,23 @@ WiFi credentials are stored separately from code to keep them secure and out of 
 
 **File Structure:**
 ```
-arduino/BusDisplay/
-├── BusDisplay.ino           # Main sketch
-├── credentials.h             # YOUR credentials (gitignored)
-└── credentials.h.example     # Template for others
+bus-display/
+├── BusDisplay.ino               # Main Arduino sketch
+├── credentials.h                 # YOUR credentials (gitignored)
+├── credentials.h.example         # Template for others
+└── PROJECT_NOTES.md             # Documentation
 ```
 
 ### How to Configure WiFi Credentials
 
 **Method 1: Create from template**
 ```bash
-cd arduino/BusDisplay
 cp credentials.h.example credentials.h
 nano credentials.h  # Edit with your WiFi details
 ```
 
 **Method 2: Create directly**
 ```bash
-cd arduino/BusDisplay
 cat > credentials.h << 'EOF'
 // WiFi credentials - This file is in .gitignore
 #define WIFI_SSID "YourNetworkName"
@@ -195,9 +194,9 @@ EOF
 
 **Method 3: Edit existing file**
 ```bash
-nano arduino/BusDisplay/credentials.h
+nano credentials.h
 # or
-open -a TextEdit arduino/BusDisplay/credentials.h
+open -a TextEdit credentials.h
 ```
 
 ### File Format
@@ -255,7 +254,6 @@ void setup() {
 5. **Updating Credentials**
    After editing `credentials.h`:
    ```bash
-   cd arduino/BusDisplay
    arduino-cli compile --fqbn m5stack:esp32:m5stack_papers3 .
    arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem1101 .
    ```
