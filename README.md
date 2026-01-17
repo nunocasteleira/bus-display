@@ -14,6 +14,9 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 - ✅ Auto-refresh every 30 seconds
 - ✅ Shows route, destination, arrival time, status
 - ✅ WiFi signal and last update timestamp
+- ✅ Touchscreen navigation (left/middle/right zones)
+- ✅ Fast partial refresh for quick updates
+- ✅ Portuguese language interface with UTF-8 support
 
 ## Quick Start
 
@@ -82,6 +85,19 @@ bus-display/
 4. **TRD1** - Trindade
 
 The display automatically cycles through each stop every 15 seconds, showing up to 5 upcoming bus arrivals per stop.
+
+### Touchscreen Controls
+The display is divided into three touch zones:
+
+- **Tap Left Third** → Previous stop (partial refresh)
+- **Tap Middle Third** → Force full refresh + fetch new data (clears ghosting)
+- **Tap Right Third** → Next stop (partial refresh)
+
+Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 15 seconds.
+
+### Refresh Modes
+- **Partial Refresh (epd_text):** Fast updates for stop cycling - optimized for text clarity
+- **Full Refresh (epd_quality):** High quality refresh every 5 minutes or when middle-tapping - clears accumulated ghosting
 
 ### On-Screen Display
 - Stop name and code (e.g., "Sta. Luzia (STLZ1)")

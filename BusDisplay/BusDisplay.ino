@@ -15,8 +15,11 @@ int currentStopIndex = 0;
 // Update interval (milliseconds)
 const unsigned long UPDATE_INTERVAL = 30000;  // 30 seconds
 const unsigned long CYCLE_INTERVAL = 15000;   // 15 seconds per stop
+const unsigned long FULL_REFRESH_INTERVAL = 300000;  // 5 minutes - full refresh to clear ghosting
 unsigned long lastUpdate = 0;
 unsigned long lastCycle = 0;
+unsigned long lastFullRefresh = 0;
+int updateCount = 0;
 
 struct BusArrival {
   String route;
@@ -39,22 +42,19 @@ void displayStatus(const char* msg, int y = 250) {
 }
 
 void drawHeader() {
-  M5.Display.setFont(&fonts::lgfxJapanGothic_40);
+  // Title with stop name on same line
+  M5.Display.setFont(&fonts::lgfxJapanGothic_32);
   M5.Display.setTextColor(TFT_BLACK);
   M5.Display.setCursor(50, 30);
-  M5.Display.println("STCP Bus Times");
-  
-  M5.Display.setFont(&fonts::lgfxJapanGothic_32);
-  M5.Display.setCursor(50, 80);
-  M5.Display.printf("%s (%s)", stopName.c_str(), STOPS[currentStopIndex]);
+  M5.Display.printf("STCP - %s", stopName.c_str());
   
   // Stop indicator (show which stop we're viewing)
   M5.Display.setFont(&fonts::lgfxJapanGothic_16);
-  M5.Display.setCursor(750, 90);
+  M5.Display.setCursor(750, 40);
   M5.Display.printf("Stop %d/%d", currentStopIndex + 1, NUM_STOPS);
   
   // Draw separator line
-  M5.Display.drawLine(40, 130, 920, 130, TFT_BLACK);
+  M5.Display.drawLine(40, 75, 920, 75, TFT_BLACK);
 }
 
 void drawBusArrival(int index, int y) {
@@ -62,37 +62,34 @@ void drawBusArrival(int index, int y) {
   
   BusArrival& bus = arrivals[index];
   
-  // Route number (large, bold)
-  M5.Display.setFont(&fonts::lgfxJapanGothic_40);
+  // Route number with black background
+  M5.Display.setFont(&fonts::lgfxJapanGothic_32);
+  int routeWidth = M5.Display.textWidth(bus.route.c_str());
+  M5.Display.fillRect(45, y - 2, routeWidth + 10, 38, TFT_BLACK);
+  M5.Display.setTextColor(TFT_WHITE);
   M5.Display.setCursor(50, y);
   M5.Display.printf("%s", bus.route.c_str());
+  M5.Display.setTextColor(TFT_BLACK);  // Reset to black
   
   // Destination
   M5.Display.setFont(&fonts::lgfxJapanGothic_24);
-  M5.Display.setCursor(180, y + 8);
+  M5.Display.setCursor(routeWidth + 70, y + 5);
   M5.Display.printf("%s", bus.headsign.c_str());
   
-  // Arrival time (right aligned)
+  // Arrival time (right aligned) - smaller "min" text
   M5.Display.setFont(&fonts::lgfxJapanGothic_40);
   M5.Display.setCursor(700, y);
   if (bus.minutes == 0) {
     M5.Display.print("Agora");
   } else {
-    M5.Display.printf("%d min", bus.minutes);
-  }
-  
-  // Status indicator
-  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
-  M5.Display.setCursor(50, y + 48);
-  if (bus.status == "DELAYED") {
-    M5.Display.print("Atrasado");
-  } else if (bus.status == "ON_TIME") {
-    M5.Display.print("No horario");
+    M5.Display.printf("%d", bus.minutes);
+    M5.Display.setFont(&fonts::lgfxJapanGothic_16);
+    M5.Display.print(" min");
   }
   
   // Separator line
   if (index < arrivalCount - 1) {
-    M5.Display.drawLine(40, y + 50, 920, y + 50, TFT_LIGHTGREY);
+    M5.Display.drawLine(40, y + 45, 920, y + 45, TFT_LIGHTGREY);
   }
 }
 
@@ -101,8 +98,30 @@ void drawFooter() {
   M5.Display.setCursor(50, 505);
   M5.Display.printf("Atualizado: %s", lastUpdated.c_str());
   
-  M5.Display.setCursor(650, 505);
-  M5.Display.printf("WiFi: %d dBm", WiFi.RSSI());
+  // WiFi signal strength bars
+  int rssi = WiFi.RSSI();
+  int bars = 0;
+  if (rssi > -55) bars = 4;
+  else if (rssi > -65) bars = 3;
+  else if (rssi > -75) bars = 2;
+  else if (rssi > -85) bars = 1;
+  
+  // Draw WiFi icon with bars
+  int wifiX = 850;
+  int wifiY = 505;
+  M5.Display.setCursor(wifiX - 40, wifiY);
+  M5.Display.print("WiFi:");
+  
+  // Draw signal bars
+  for (int i = 0; i < 4; i++) {
+    int barHeight = (i + 1) * 4;
+    int barX = wifiX + (i * 7);
+    if (i < bars) {
+      M5.Display.fillRect(barX, wifiY + 16 - barHeight, 5, barHeight, TFT_BLACK);
+    } else {
+      M5.Display.drawRect(barX, wifiY + 16 - barHeight, 5, barHeight, TFT_BLACK);
+    }
+  }
 }
 
 bool fetchBusData() {
@@ -179,32 +198,71 @@ bool fetchBusData() {
   return true;
 }
 
-void displayBusData() {
-  M5.Display.fillScreen(TFT_WHITE);
+void displayBusData(bool forceFullRefresh = false) {
+  // Use full refresh every 5 minutes to prevent ghosting
+  bool doFullRefresh = forceFullRefresh || (millis() - lastFullRefresh >= FULL_REFRESH_INTERVAL);
   
-  drawHeader();
-  
-  if (arrivalCount == 0) {
-    M5.Display.setFont(&fonts::lgfxJapanGothic_32);
-    M5.Display.setTextColor(TFT_BLACK);
-    M5.Display.setCursor(150, 260);
-    M5.Display.println("Nenhum autocarro");
+  if (doFullRefresh) {
+    M5.Display.setEpdMode(epd_mode_t::epd_quality);  // High quality full refresh
+    M5.Display.fillScreen(TFT_WHITE);
+    drawHeader();
+    
+    if (arrivalCount == 0) {
+      M5.Display.setFont(&fonts::lgfxJapanGothic_32);
+      M5.Display.setTextColor(TFT_BLACK);
+      M5.Display.setCursor(150, 260);
+      M5.Display.println("Nenhum autocarro");
+      drawFooter();
+      M5.Display.display();
+      lastFullRefresh = millis();
+      Serial.println("Full refresh (epd_quality)");
+      return;
+    }
+    
+    // Display up to 5 buses
+    int maxDisplay = min(arrivalCount, 5);
+    int yPosition = 95;
+    
+    for (int i = 0; i < maxDisplay; i++) {
+      drawBusArrival(i, yPosition);
+      yPosition += 70;
+    }
+    
     drawFooter();
     M5.Display.display();
-    return;
+    lastFullRefresh = millis();
+    Serial.println("Full refresh (epd_quality)");
+  } else {
+    // Use text mode for fast, clear text refresh
+    M5.Display.setEpdMode(epd_mode_t::epd_text);  // Text optimized partial refresh
+    M5.Display.fillScreen(TFT_WHITE);
+    
+    drawHeader();
+    
+    if (arrivalCount == 0) {
+      M5.Display.setFont(&fonts::lgfxJapanGothic_32);
+      M5.Display.setTextColor(TFT_BLACK);
+      M5.Display.setCursor(150, 260);
+      M5.Display.println("Nenhum autocarro");
+      drawFooter();
+      M5.Display.display();
+      Serial.println("Partial refresh (epd_text)");
+      return;
+    }
+    
+    // Display up to 5 buses
+    int maxDisplay = min(arrivalCount, 5);
+    int yPosition = 95;
+    
+    for (int i = 0; i < maxDisplay; i++) {
+      drawBusArrival(i, yPosition);
+      yPosition += 70;
+    }
+    
+    drawFooter();
+    M5.Display.display();
+    Serial.println("Partial refresh (epd_text)");
   }
-  
-  // Display up to 5 buses
-  int maxDisplay = min(arrivalCount, 5);
-  int yPosition = 150;
-  
-  for (int i = 0; i < maxDisplay; i++) {
-    drawBusArrival(i, yPosition);
-    yPosition += 80;
-  }
-  
-  drawFooter();
-  M5.Display.display();
 }
 
 void setup() {
@@ -254,12 +312,13 @@ void setup() {
   displayStatus("Fetching bus data...", 250);
   if (fetchBusData()) {
     Serial.println("Initial data loaded!");
-    displayBusData();
+    displayBusData(true);  // Force full refresh on startup
   } else {
     displayStatus("Failed to fetch bus data", 300);
   }
   
   lastUpdate = millis();
+  lastFullRefresh = millis();
 }
 
 void loop() {
@@ -283,15 +342,16 @@ void loop() {
       }
       lastCycle = now;  // Reset auto-cycle timer
     }
-    // Middle third: Refresh current stop
+    // Middle third: Force full refresh
     else if (touchX < (screenWidth * 2) / 3) {
-      Serial.printf("\n--- Touch: Refresh stop %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
+      Serial.printf("\n--- Touch: Full refresh stop %d/%d ---\n", currentStopIndex + 1, NUM_STOPS);
       
       if (fetchBusData()) {
-        displayBusData();
+        displayBusData(true);  // Force full refresh
       }
       lastUpdate = now;  // Reset update timer
       lastCycle = now;   // Reset cycle timer
+      lastFullRefresh = now;  // Reset full refresh timer
     }
     // Right third: Next stop
     else {

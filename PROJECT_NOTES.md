@@ -310,6 +310,40 @@ When WiFi connects successfully, the screen shows:
 - **Data Refresh:** 30 seconds
 - **Network:** NOS_6D36 (2.4GHz) ✅
 
+### Touchscreen Controls
+The display supports three-zone touch navigation:
+
+- **Left Third:** Previous stop (with partial refresh)
+- **Middle Third:** Force full refresh + fetch new data from API (clears ghosting)
+- **Right Third:** Next stop (with partial refresh)
+
+Touch resets auto-cycle timer for manual browsing.
+
+### Display Refresh Technology
+The project uses intelligent e-ink refresh modes:
+
+**Partial Refresh (`epd_text` mode):**
+- Used for normal stop cycling and navigation
+- Fast refresh speed (~1-2 seconds)
+- Optimized for text clarity and power efficiency
+- May accumulate slight ghosting over time
+
+**Full Refresh (`epd_quality` mode):**
+- Triggered every 5 minutes automatically
+- Triggered manually by tapping middle of screen
+- High quality refresh that clears all ghosting
+- Slower refresh speed (~3-4 seconds) with full black/white flash
+- Ensures long-term display clarity
+
+### Font Support
+- **Font Family:** lgfxJapanGothic (UTF-8/Unicode support)
+- **Portuguese Characters:** Full support for accented characters (á, é, í, ó, ú, ã, õ, ç)
+- **Font Sizes:**
+  - 40pt: Headers, route numbers, arrival times
+  - 32pt: Stop names
+  - 24pt: Destinations
+  - 16pt: Status and footer text
+
 ---
 
 ## STCP API Integration
