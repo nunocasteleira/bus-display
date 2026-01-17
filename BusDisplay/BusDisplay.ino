@@ -214,6 +214,9 @@ void setup() {
   Serial.begin(115200);
   delay(100);
   
+  // Set display to landscape orientation (960x540)
+  M5.Display.setRotation(1);  // 1 = landscape
+  
   M5.Display.fillScreen(TFT_WHITE);
   M5.Display.setTextColor(TFT_BLACK);
   
