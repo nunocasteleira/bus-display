@@ -32,29 +32,29 @@ String stopName = "";
 String lastUpdated = "";
 
 void displayStatus(const char* msg, int y = 250) {
-  M5.Display.setTextSize(1);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_12);
   M5.Display.setCursor(50, y);
   M5.Display.println(msg);
   M5.Display.display();
 }
 
 void drawHeader() {
-  M5.Display.setTextSize(3);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_40);
   M5.Display.setTextColor(TFT_BLACK);
   M5.Display.setCursor(50, 30);
   M5.Display.println("STCP Bus Times");
   
-  M5.Display.setTextSize(2);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_32);
   M5.Display.setCursor(50, 80);
   M5.Display.printf("%s (%s)", stopName.c_str(), STOPS[currentStopIndex]);
   
   // Stop indicator (show which stop we're viewing)
-  M5.Display.setTextSize(1);
-  M5.Display.setCursor(750, 85);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
+  M5.Display.setCursor(750, 90);
   M5.Display.printf("Stop %d/%d", currentStopIndex + 1, NUM_STOPS);
   
   // Draw separator line
-  M5.Display.drawLine(40, 120, 920, 120, TFT_BLACK);
+  M5.Display.drawLine(40, 130, 920, 130, TFT_BLACK);
 }
 
 void drawBusArrival(int index, int y) {
@@ -63,31 +63,31 @@ void drawBusArrival(int index, int y) {
   BusArrival& bus = arrivals[index];
   
   // Route number (large, bold)
-  M5.Display.setTextSize(3);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_40);
   M5.Display.setCursor(50, y);
   M5.Display.printf("%s", bus.route.c_str());
   
   // Destination
-  M5.Display.setTextSize(2);
-  M5.Display.setCursor(150, y + 5);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_24);
+  M5.Display.setCursor(180, y + 8);
   M5.Display.printf("%s", bus.headsign.c_str());
   
   // Arrival time (right aligned)
-  M5.Display.setTextSize(4);
-  M5.Display.setCursor(750, y);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_40);
+  M5.Display.setCursor(700, y);
   if (bus.minutes == 0) {
-    M5.Display.print("Now");
+    M5.Display.print("Agora");
   } else {
     M5.Display.printf("%d min", bus.minutes);
   }
   
   // Status indicator
-  M5.Display.setTextSize(1);
-  M5.Display.setCursor(50, y + 35);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
+  M5.Display.setCursor(50, y + 48);
   if (bus.status == "DELAYED") {
-    M5.Display.print("Delayed");
+    M5.Display.print("Atrasado");
   } else if (bus.status == "ON_TIME") {
-    M5.Display.print("On time");
+    M5.Display.print("No horario");
   }
   
   // Separator line
@@ -97,11 +97,11 @@ void drawBusArrival(int index, int y) {
 }
 
 void drawFooter() {
-  M5.Display.setTextSize(1);
-  M5.Display.setCursor(50, 500);
-  M5.Display.printf("Updated: %s", lastUpdated.c_str());
+  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
+  M5.Display.setCursor(50, 505);
+  M5.Display.printf("Atualizado: %s", lastUpdated.c_str());
   
-  M5.Display.setCursor(700, 500);
+  M5.Display.setCursor(650, 505);
   M5.Display.printf("WiFi: %d dBm", WiFi.RSSI());
 }
 
@@ -185,10 +185,10 @@ void displayBusData() {
   drawHeader();
   
   if (arrivalCount == 0) {
-    M5.Display.setTextSize(3);
+    M5.Display.setFont(&fonts::lgfxJapanGothic_32);
     M5.Display.setTextColor(TFT_BLACK);
-    M5.Display.setCursor(50, 250);
-    M5.Display.println("No buses arriving soon");
+    M5.Display.setCursor(150, 260);
+    M5.Display.println("Nenhum autocarro");
     drawFooter();
     M5.Display.display();
     return;
@@ -196,11 +196,11 @@ void displayBusData() {
   
   // Display up to 5 buses
   int maxDisplay = min(arrivalCount, 5);
-  int yPosition = 140;
+  int yPosition = 150;
   
   for (int i = 0; i < maxDisplay; i++) {
     drawBusArrival(i, yPosition);
-    yPosition += 70;
+    yPosition += 80;
   }
   
   drawFooter();
@@ -217,15 +217,18 @@ void setup() {
   // Set display to landscape orientation (960x540)
   M5.Display.setRotation(1);  // 1 = landscape
   
+  // Set font to support Portuguese characters (UTF-8)
+  M5.Display.setFont(&fonts::lgfxJapanGothic_24);
+  M5.Display.setTextDatum(textdatum_t::top_left);
+  
   M5.Display.fillScreen(TFT_WHITE);
   M5.Display.setTextColor(TFT_BLACK);
   
   // Show connecting screen
-  M5.Display.setTextSize(3);
   M5.Display.setCursor(50, 50);
   M5.Display.println("STCP Bus Display");
   
-  M5.Display.setTextSize(2);
+  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
   displayStatus("Connecting to WiFi...", 150);
   
   // Connect to WiFi
