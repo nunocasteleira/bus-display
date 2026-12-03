@@ -9,13 +9,13 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 
 ## Features
 - ✅ Real-time STCP bus arrival times
-- ✅ Multiple stop monitoring (4 stops)
-- ✅ Auto-cycling display (15s per stop)
+- ✅ Split-screen paired stop monitoring (2 stops per page, 2 pages)
+- ✅ Auto-cycling pages (15s per page)
 - ✅ Auto-refresh every 30 seconds
-- ✅ Shows route, destination, arrival time, status
-- ✅ WiFi signal and last update timestamp
+- ✅ Shows route badge, destination, and arrival time (up to 10 arrivals per stop)
+- ✅ WiFi signal bars and last update timestamp
 - ✅ Touchscreen navigation (left/middle/right zones)
-- ✅ Fast partial refresh for quick updates
+- ✅ Fast partial refresh (`epd_text`) with periodic full refresh (`epd_quality`)
 - ✅ Portuguese language interface with UTF-8 support
 
 ## Quick Start
@@ -46,10 +46,13 @@ nano credentials.h  # Add your WiFi SSID and password (2.4GHz network)
 ```
 
 ### 4. Configure Bus Stops (Optional)
-Edit `BusDisplay/BusDisplay.ino` to change monitored stops:
+Edit `BusDisplay/BusDisplay.ino` to change monitored stop pairs (left and right columns):
 ```cpp
-// Change these stop codes to your preferred stops
-const char* STOPS[] = {"STLZ1", "PPR2", "AAL2", "TRD1"};
+const StopPair STOP_PAIRS[] = {
+  {"PPR2", "PPR1"},
+  {"STLZ1", "STLZ2"}
+};
+const int NUM_PAGES = 2;
 ```
 
 Find stop codes at: https://www.stcp.pt/
@@ -78,50 +81,52 @@ bus-display/
 
 ## Display Information
 
-### Current Stops Monitored
-1. **STLZ1** - Sta. Luzia
-2. **PPR2** - Pça. da República
-3. **AAL2** - Alameda
-4. **TRD1** - Trindade
+### Current Stop Pairs Monitored
+Each page shows two stops side by side (left and right columns):
+1. **Page 1:** `PPR2` & `PPR1` — Pça. da República
+2. **Page 2:** `STLZ1` & `STLZ2` — Sta. Luzia
 
-The display automatically cycles through each stop every 15 seconds, showing up to 5 upcoming bus arrivals per stop.
+The display automatically cycles through pages every 15 seconds, showing up to 10 upcoming bus arrivals per stop.
 
 ### Touchscreen Controls
 The display is divided into three touch zones:
 
-- **Tap Left Third** → Previous stop (partial refresh)
+- **Tap Left Third** → Previous page (partial refresh)
 - **Tap Middle Third** → Force full refresh + fetch new data (clears ghosting)
-- **Tap Right Third** → Next stop (partial refresh)
+- **Tap Right Third** → Next page (partial refresh)
 
 Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 15 seconds.
 
 ### Refresh Modes
-- **Partial Refresh (epd_text):** Fast updates for stop cycling - optimized for text clarity
-- **Full Refresh (epd_quality):** High quality refresh every 5 minutes or when middle-tapping - clears accumulated ghosting
+- **Partial Refresh (`epd_text`):** Fast updates for page cycling — optimized for text clarity
+- **Full Refresh (`epd_quality`):** High quality refresh every 5 minutes or when middle-tapping — clears accumulated ghosting
 
 ### On-Screen Display
-- Stop name and code (e.g., "Sta. Luzia (STLZ1)")
-- Stop indicator (e.g., "Stop 1/4")
-- Bus route number (large, bold)
-- Destination/headsign
-- Arrival time in minutes
-- Status (On time / Delayed)
-- Last update time
-- WiFi signal strength
+- Page indicator (e.g., `Page 1/2`)
+- Left and right stop codes and names
+- Bus route number badge (inverted black pill)
+- Destination/headsign (truncated to fit column)
+- Arrival time (`Agora` or minutes)
+- Last update timestamp (`Atualizado: HH:MM`)
+- WiFi signal strength bars
 
 ## Configuration
 
 ### Changing Bus Stops
-Edit the `STOPS[]` array in `BusDisplay/BusDisplay.ino`:
+Edit `STOP_PAIRS[]` and `NUM_PAGES` in `BusDisplay/BusDisplay.ino`:
 ```cpp
-const char* STOPS[] = {"YOUR_STOP_1", "YOUR_STOP_2", "YOUR_STOP_3"};
-const int NUM_STOPS = 3;  // Update count
+const StopPair STOP_PAIRS[] = {
+  {"YOUR_LEFT_1", "YOUR_RIGHT_1"},
+  {"YOUR_LEFT_2", "YOUR_RIGHT_2"}
+};
+const int NUM_PAGES = 2;  // Must match number of pairs
 ```
 
 ### Adjusting Update Intervals
 ```cpp
-const unsigned long UPDATE_INTERVAL = 30000;   // Data refresh (ms)
-const unsigned long CYCLE_INTERVAL = 15000;    // Stop rotation (ms)
+const unsigned long UPDATE_INTERVAL = 30000;        // Data refresh (ms)
+const unsigned long CYCLE_INTERVAL = 15000;         // Page rotation (ms)
+const unsigned long FULL_REFRESH_INTERVAL = 300000; // Full refresh to clear ghosting (ms)
 ```
 
 ## Project Status

@@ -126,42 +126,7 @@ The e-ink display uses:
 
 ---
 
-## Current Working Code
-
-**Location:** `/Users/ctw01569/Repositories/github/bus-display/BusDisplay.ino`
-
-```cpp
-#include <M5Unified.h>
-
-void setup() {
-  auto cfg = M5.config();
-  M5.begin(cfg);
-
-  M5.Display.fillScreen(TFT_WHITE);
-  M5.Display.setTextColor(TFT_BLACK);
-  M5.Display.setTextSize(3);
-  M5.Display.setCursor(50, 50);
-  M5.Display.println("Bus Display");
-  
-  M5.Display.setTextSize(2);
-  M5.Display.setCursor(50, 120);
-  M5.Display.println("M5Stack PaperS3");
-  M5.Display.setCursor(50, 150);
-  M5.Display.println("Hello from Arduino!");
-
-  M5.Display.drawRect(40, 40, 400, 200, TFT_BLACK);
-  M5.Display.display();
-}
-
-void loop() {
-  M5.update();
-  delay(1000);
-}
-```
-
----
-
-## WiFi Configuration ✅
+## WiFi Configuration
 
 ### Setup Structure
 WiFi credentials are stored separately from code to keep them secure and out of version control.
@@ -266,83 +231,25 @@ void setup() {
    ```
    Then press the power button to reboot.
 
-### Display Output on Success
-When WiFi connects successfully, the screen shows:
-- ✅ "WiFi Connected!"
-- SSID: Your network name
-- IP: Local IP address (e.g., 192.168.1.100)
-- Signal: Strength in dBm (e.g., -45 dBm = excellent)
-- Channel: WiFi channel number
-
-### Current Status
-- ✅ WiFi setup complete
-- ✅ Successfully connected to "NOS_6D36"
-- ✅ Credentials securely stored in gitignored file
-- ✅ Serial debugging available
-- ✅ Connection monitoring every 10 seconds
-
 ---
 
-## Current Status ✅
-
-**All core features implemented and working!**
-
-### Working Features
-- ✅ WiFi connectivity (2.4GHz)
-- ✅ STCP API integration
-- ✅ Multi-stop monitoring (4 stops)
-- ✅ Auto-cycling display (15s per stop)
-- ✅ Real-time data refresh (30s)
-- ✅ JSON parsing with ArduinoJson
-- ✅ Clean e-ink display layout
-- ✅ Status indicators (On time/Delayed)
-- ✅ WiFi signal monitoring
-- ✅ Last update timestamp
-
-### Current Configuration
-- **Stops Monitored:**
-  1. STLZ1 - Sta. Luzia
-  2. PPR2 - Pça. da República
-  3. AAL2 - Alameda
-  4. TRD1 - Trindade
-
-- **Display Cycle:** 15 seconds per stop
-- **Data Refresh:** 30 seconds
-- **Network:** NOS_6D36 (2.4GHz) ✅
-
-### Touchscreen Controls
-The display supports three-zone touch navigation:
-
-- **Left Third:** Previous stop (with partial refresh)
-- **Middle Third:** Force full refresh + fetch new data from API (clears ghosting)
-- **Right Third:** Next stop (with partial refresh)
-
-Touch resets auto-cycle timer for manual browsing.
+## Display Refresh & Fonts
 
 ### Display Refresh Technology
-The project uses intelligent e-ink refresh modes:
+The project uses two M5GFX e-ink refresh modes:
 
 **Partial Refresh (`epd_text` mode):**
-- Used for normal stop cycling and navigation
-- Fast refresh speed (~1-2 seconds)
-- Optimized for text clarity and power efficiency
-- May accumulate slight ghosting over time
+- Used for normal page cycling and touch navigation
+- Fast refresh speed (~1–2 seconds), optimized for text clarity
+- Accumulates slight ghosting over time
 
 **Full Refresh (`epd_quality` mode):**
-- Triggered every 5 minutes automatically
-- Triggered manually by tapping middle of screen
-- High quality refresh that clears all ghosting
-- Slower refresh speed (~3-4 seconds) with full black/white flash
-- Ensures long-term display clarity
+- Triggered automatically every 5 minutes or manually via middle-third tap
+- High-quality full black/white flash (~3–4 seconds) that clears ghosting
 
 ### Font Support
-- **Font Family:** lgfxJapanGothic (UTF-8/Unicode support)
-- **Portuguese Characters:** Full support for accented characters (á, é, í, ó, ú, ã, õ, ç)
-- **Font Sizes:**
-  - 40pt: Headers, route numbers, arrival times
-  - 32pt: Stop names
-  - 24pt: Destinations
-  - 16pt: Status and footer text
+- **Font Family:** `lgfxJapanGothic` (UTF-8/Unicode support)
+- **Portuguese Characters:** Supports accented characters (á, é, í, ó, ú, ã, õ, ç)
 
 ---
 
@@ -395,52 +302,7 @@ The project uses intelligent e-ink refresh modes:
 - **ArduinoJson** - For parsing JSON responses
 - **WiFi** - For network connectivity (built-in)
 
-### Implementation
-The sketch fetches data for the current stop, parses the JSON, and displays up to 5 upcoming buses. It cycles through all configured stops automatically.
-
-```cpp
-// Configurable stops
-const char* STOPS[] = {"STLZ1", "PPR2", "AAL2", "TRD1"};
-const int NUM_STOPS = 4;
-
-// Timing
-const unsigned long UPDATE_INTERVAL = 30000;   // 30s data refresh
-const unsigned long CYCLE_INTERVAL = 15000;    // 15s per stop
-```
-
----
-
-## Display Layout
-
-### Screen Sections
-```
-┌─────────────────────────────────────────────┐
-│  STCP Bus Times                  Stop 1/4   │ ← Header
-│  Sta. Luzia (STLZ1)                         │
-├─────────────────────────────────────────────┤
-│  300  Aliados - H.S.João           5 min    │ ← Bus 1
-│  On time                                     │
-├─────────────────────────────────────────────┤
-│  300  Aliados - H.S.João          12 min    │ ← Bus 2
-│  Delayed                                     │
-├─────────────────────────────────────────────┤
-│  ...                                         │
-├─────────────────────────────────────────────┤
-│  Updated: 18:24    WiFi: -45 dBm            │ ← Footer
-└─────────────────────────────────────────────┘
-```
-
-### Font Sizes
-- **Header:** Size 3 (title), Size 2 (stop name)
-- **Route Number:** Size 3 (bold)
-- **Destination:** Size 2
-- **Arrival Time:** Size 4 (emphasis)
-- **Status/Footer:** Size 1
-
-### Colors
-- Background: White
-- Text: Black
-- Separator lines: Black/Light Grey
+For current stop-pair configuration and split-screen layout details, see `README.md` and `BusDisplay/BusDisplay.ino`.
 
 ---
 
@@ -552,20 +414,3 @@ arduino-cli monitor -p /dev/tty.usbmodem1101 -c baudrate=115200
 - Requires waveforms for pixel transitions
 - Slower than LCD but ultra-low power
 - Best for static or infrequently-changing content
-
----
-
-## Notes for Next Session
-
-1. **WiFi credentials needed:** SSID and password for testing
-2. **Bus API details:** Which service/city? API key required?
-3. **Design preferences:** Minimalist vs detailed? Colors (black/white/gray)?
-4. **Update frequency:** How often to refresh? (e.g., every 60s, 5 min?)
-5. **Power source:** Battery vs USB? Need power optimization?
-
----
-
-**Session Status:** 🎉 **Project Complete!** All core features implemented and working  
-**Current Features:** WiFi connected, STCP API integrated, 4 stops cycling, real-time updates  
-**Current Network:** NOS_6D36 (2.4GHz) ✅  
-**Stops Monitored:** STLZ1, PPR2, AAL2, TRD1 ✅
