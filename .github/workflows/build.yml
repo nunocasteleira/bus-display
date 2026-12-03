@@ -1,0 +1,55 @@
+name: Build Firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile for M5Stack PaperS3
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Cache Arduino cores and libraries
+        id: arduino-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-papers3-v1-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Configure board index and install dependencies
+        if: steps.arduino-cache.outputs.cache-hit != 'true'
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/arduino/package_m5stack_index.json
+          arduino-cli core update-index
+          arduino-cli core install m5stack:esp32
+          arduino-cli lib install "M5GFX" "M5Unified" "ArduinoJson"
+
+      - name: Create dummy credentials for CI
+        run: cp BusDisplay/credentials.h.example BusDisplay/credentials.h
+
+      - name: Compile BusDisplay sketch
+        run: |
+          arduino-cli compile \
+            --fqbn m5stack:esp32:m5stack_papers3 \
+            --warnings default \
+            BusDisplay
