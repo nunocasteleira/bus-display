@@ -54,6 +54,11 @@ jobs:
           /tmp/test_text_utils
 
           g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            tests/test_runtime_utils.cpp \
+            -o /tmp/test_runtime_utils
+          /tmp/test_runtime_utils
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
             -isystem "$HOME/Arduino/libraries/ArduinoJson/src" \
             BusDisplay/text_utils.cpp BusDisplay/stcp_parser.cpp tests/test_stcp_parser.cpp \
             -o /tmp/test_stcp_parser
