@@ -32,7 +32,9 @@ jobs:
           path: |
             ~/.arduino15
             ~/Arduino/libraries
-          key: arduino-papers3-v1-${{ hashFiles('.github/workflows/build.yml') }}
+          key: arduino-papers3-v1
+          restore-keys: |
+            arduino-papers3-v1-
 
       - name: Configure board index and install dependencies
         if: steps.arduino-cache.outputs.cache-hit != 'true'
@@ -43,6 +45,19 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install m5stack:esp32
           arduino-cli lib install "M5GFX" "M5Unified" "ArduinoJson"
+
+      - name: Run host unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            BusDisplay/text_utils.cpp tests/test_text_utils.cpp \
+            -o /tmp/test_text_utils
+          /tmp/test_text_utils
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            -isystem "$HOME/Arduino/libraries/ArduinoJson/src" \
+            BusDisplay/text_utils.cpp BusDisplay/stcp_parser.cpp tests/test_stcp_parser.cpp \
+            -o /tmp/test_stcp_parser
+          /tmp/test_stcp_parser
 
       - name: Create dummy credentials for CI
         run: cp BusDisplay/credentials.h.example BusDisplay/credentials.h

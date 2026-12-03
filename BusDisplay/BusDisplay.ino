@@ -1,8 +1,9 @@
 #include <M5Unified.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <ArduinoJson.h>
 #include "credentials.h"
+#include "stcp_parser.h"
+#include "text_utils.h"
 
 // STCP API configuration
 const char* API_BASE = "https://stcp.pt/api/stops/";
@@ -29,24 +30,9 @@ unsigned long lastCycle = 0;
 unsigned long lastFullRefresh = 0;
 int updateCount = 0;
 
-struct BusArrival {
-  String route;
-  String headsign;
-  int minutes;
-  String status;
-  String color;
-};
-
 // Data for left and right stops
-BusArrival leftArrivals[10];
-int leftArrivalCount = 0;
-String leftStopName = "";
-String leftLastUpdated = "";
-
-BusArrival rightArrivals[10];
-int rightArrivalCount = 0;
-String rightStopName = "";
-String rightLastUpdated = "";
+StopSchedule leftStop = {};
+StopSchedule rightStop = {};
 
 void displayStatus(const char* msg, int y = 250) {
   M5.Display.setFont(&fonts::lgfxJapanGothic_12);
@@ -82,33 +68,39 @@ void drawStopHeader(const char* stopId, const char* stopName, int xOffset) {
   M5.Display.drawLine(xOffset + 20, 102, xOffset + 420, 102, TFT_LIGHTGREY);
 }
 
-void drawBusArrival(BusArrival& bus, int y, int xOffset) {
+void drawBusArrival(const BusArrival& bus, int y, int xOffset) {
   // Route number with black background
   M5.Display.setFont(&fonts::lgfxJapanGothic_24);
-  int routeWidth = M5.Display.textWidth(bus.route.c_str());
+  int routeWidth = M5.Display.textWidth(bus.route);
   M5.Display.fillRect(xOffset + 18, y - 2, routeWidth + 10, 30, TFT_BLACK);
   M5.Display.setTextColor(TFT_WHITE);
   M5.Display.setCursor(xOffset + 23, y);
-  M5.Display.printf("%s", bus.route.c_str());
+  M5.Display.printf("%s", bus.route);
   M5.Display.setTextColor(TFT_BLACK);  // Reset to black
   
-  // Destination - larger font, trimmed to fit
+  // Destination - larger font, truncated on valid UTF-8 boundaries
   M5.Display.setFont(&fonts::lgfxJapanGothic_20);
   int destX = xOffset + routeWidth + 40;
   M5.Display.setCursor(destX, y + 2);
   
-  // Truncate destination if too long (leave space for time)
-  String dest = bus.headsign;
+  char dest[sizeof(bus.headsign)];
   int maxWidth = 250 - routeWidth;
-  while (M5.Display.textWidth(dest.c_str()) > maxWidth && dest.length() > 0) {
-    dest = dest.substring(0, dest.length() - 1);
-  }
+  truncateUtf8ToWidth(
+    bus.headsign,
+    dest,
+    sizeof(dest),
+    maxWidth,
+    [](const char* text, void*) -> int { return static_cast<int>(M5.Display.textWidth(text)); },
+    nullptr
+  );
   M5.Display.print(dest);
   
   // Arrival time (better positioned to use available space)
   M5.Display.setFont(&fonts::lgfxJapanGothic_32);
   M5.Display.setCursor(xOffset + 380, y - 5);
-  if (bus.minutes == 0) {
+  if (bus.minutes == ARRIVAL_MINUTES_UNKNOWN) {
+    M5.Display.print("--");
+  } else if (bus.minutes <= 0) {
     M5.Display.setFont(&fonts::lgfxJapanGothic_24);
     M5.Display.print("Agora");
   } else {
@@ -121,7 +113,8 @@ void drawBusArrival(BusArrival& bus, int y, int xOffset) {
 void drawFooter() {
   M5.Display.setFont(&fonts::lgfxJapanGothic_12);
   M5.Display.setCursor(50, 515);
-  M5.Display.printf("Atualizado: %s", leftLastUpdated.c_str());
+  const char* updated = leftStop.lastUpdated[0] != '\0' ? leftStop.lastUpdated : "--:--";
+  M5.Display.printf("Atualizado: %s", updated);
   
   // WiFi signal strength bars
   int rssi = WiFi.RSSI();
@@ -149,7 +142,7 @@ void drawFooter() {
   }
 }
 
-bool fetchBusDataForStop(const char* stopCode, BusArrival* arrivals, int& arrivalCount, String& stopName, String& lastUpdated) {
+bool fetchBusDataForStop(const char* stopCode, StopSchedule& schedule) {
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WiFi not connected!");
     return false;
@@ -176,69 +169,29 @@ bool fetchBusDataForStop(const char* stopCode, BusArrival* arrivals, int& arriva
   
   Serial.println("Parsing JSON...");
   
-  // Parse JSON
-  JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, payload);
-  
-  if (error) {
-    Serial.printf("JSON parse error: %s\n", error.c_str());
+  if (!parseStopRealtimeJson(payload.c_str(), payload.length(), schedule)) {
+    Serial.println("JSON parse error");
     return false;
   }
   
-  // Extract data
-  stopName = doc["stop_name"].as<String>();
-  lastUpdated = doc["last_updated"].as<String>();
+  Serial.printf("Found %d arrivals for %s\n", schedule.arrivalCount, schedule.stopName);
   
-  // Extract time portion (HH:MM)
-  if (lastUpdated.length() > 10) {
-    int timeStart = lastUpdated.indexOf('T') + 1;
-    lastUpdated = lastUpdated.substring(timeStart, timeStart + 5);
-  }
-  
-  JsonArray arrivalsArray = doc["arrivals"].as<JsonArray>();
-  arrivalCount = min((int)arrivalsArray.size(), 10);
-  
-  Serial.printf("Found %d arrivals for %s\n", arrivalCount, stopName.c_str());
-  
-  int i = 0;
-  for (JsonObject arrival : arrivalsArray) {
-    if (i >= 10) break;
-    
-    arrivals[i].route = arrival["route_short_name"].as<String>();
-    arrivals[i].headsign = arrival["trip_headsign"].as<String>();
-    arrivals[i].minutes = arrival["arrival_minutes"].as<int>();
-    arrivals[i].status = arrival["status"].as<String>();
-    arrivals[i].color = arrival["route_color"].as<String>();
-    
+  for (int i = 0; i < schedule.arrivalCount; i++) {
+    const BusArrival& bus = schedule.arrivals[i];
     Serial.printf("  %s -> %s in %d min (%s)\n", 
-      arrivals[i].route.c_str(),
-      arrivals[i].headsign.c_str(),
-      arrivals[i].minutes,
-      arrivals[i].status.c_str()
+      bus.route,
+      bus.headsign,
+      bus.minutes,
+      bus.status
     );
-    
-    i++;
   }
   
   return true;
 }
 
 bool fetchBusData() {
-  bool leftSuccess = fetchBusDataForStop(
-    STOP_PAIRS[currentPageIndex].leftStop,
-    leftArrivals,
-    leftArrivalCount,
-    leftStopName,
-    leftLastUpdated
-  );
-  
-  bool rightSuccess = fetchBusDataForStop(
-    STOP_PAIRS[currentPageIndex].rightStop,
-    rightArrivals,
-    rightArrivalCount,
-    rightStopName,
-    rightLastUpdated
-  );
+  bool leftSuccess = fetchBusDataForStop(STOP_PAIRS[currentPageIndex].leftStop, leftStop);
+  bool rightSuccess = fetchBusDataForStop(STOP_PAIRS[currentPageIndex].rightStop, rightStop);
   
   return leftSuccess && rightSuccess;
 }
@@ -260,33 +213,33 @@ void displayBusData(bool forceFullRefresh = false) {
   drawHeader();
   
   // Left column
-  drawStopHeader(STOP_PAIRS[currentPageIndex].leftStop, leftStopName.c_str(), 0);
-  if (leftArrivalCount == 0) {
+  drawStopHeader(STOP_PAIRS[currentPageIndex].leftStop, leftStop.stopName, 0);
+  if (leftStop.arrivalCount == 0) {
     M5.Display.setFont(&fonts::lgfxJapanGothic_20);
     M5.Display.setTextColor(TFT_BLACK);
     M5.Display.setCursor(100, 260);
     M5.Display.println("Sem autocarros");
   } else {
-    int maxDisplay = min(leftArrivalCount, 10);
+    int maxDisplay = min(leftStop.arrivalCount, static_cast<int>(MAX_ARRIVALS));
     int yPosition = 120;
     for (int i = 0; i < maxDisplay; i++) {
-      drawBusArrival(leftArrivals[i], yPosition, 0);
+      drawBusArrival(leftStop.arrivals[i], yPosition, 0);
       yPosition += 38;
     }
   }
   
   // Right column
-  drawStopHeader(STOP_PAIRS[currentPageIndex].rightStop, rightStopName.c_str(), 480);
-  if (rightArrivalCount == 0) {
+  drawStopHeader(STOP_PAIRS[currentPageIndex].rightStop, rightStop.stopName, 480);
+  if (rightStop.arrivalCount == 0) {
     M5.Display.setFont(&fonts::lgfxJapanGothic_20);
     M5.Display.setTextColor(TFT_BLACK);
     M5.Display.setCursor(580, 260);
     M5.Display.println("Sem autocarros");
   } else {
-    int maxDisplay = min(rightArrivalCount, 10);
+    int maxDisplay = min(rightStop.arrivalCount, static_cast<int>(MAX_ARRIVALS));
     int yPosition = 120;
     for (int i = 0; i < maxDisplay; i++) {
-      drawBusArrival(rightArrivals[i], yPosition, 480);
+      drawBusArrival(rightStop.arrivals[i], yPosition, 480);
       yPosition += 38;
     }
   }
