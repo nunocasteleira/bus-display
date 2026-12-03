@@ -36,7 +36,7 @@ void expectEqStr(const char* actual, const char* expected, const char* label, in
 #define EXPECT_STREQ(actual, expected) expectEqStr((actual), (expected), #actual, __LINE__)
 
 void testValidRealtimePayload() {
-  const char* json = R"({
+  const char* json = R"json({
     "stop_id": "STLZ1",
     "stop_name": "Sta. Luzia",
     "last_updated": "2026-07-17T18:24:36+00:00",
@@ -63,7 +63,7 @@ void testValidRealtimePayload() {
         "route_color": "#112233"
       }
     ]
-  })";
+  })json";
 
   StopSchedule schedule = {};
   EXPECT_TRUE(parseStopRealtimeJson(json, std::strlen(json), schedule));
