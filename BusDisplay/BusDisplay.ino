@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include "credentials.h"
+#include "runtime_utils.h"
 #include "stcp_parser.h"
 #include "text_utils.h"
 
@@ -18,21 +19,36 @@ const StopPair STOP_PAIRS[] = {
   {"PPR2", "PPR1"},
   {"STLZ1", "STLZ2"}
 };
-const int NUM_PAGES = 2;
+constexpr int NUM_PAGES = sizeof(STOP_PAIRS) / sizeof(STOP_PAIRS[0]);
 int currentPageIndex = 0;
 
-// Update interval (milliseconds)
-const unsigned long UPDATE_INTERVAL = 30000;  // 30 seconds
-const unsigned long CYCLE_INTERVAL = 15000;   // 15 seconds per page
-const unsigned long FULL_REFRESH_INTERVAL = 300000;  // 5 minutes - full refresh to clear ghosting
+// Update intervals (milliseconds)
+const unsigned long UPDATE_INTERVAL = 30000;          // 30 seconds
+const unsigned long MAX_RETRY_INTERVAL = 300000;      // 5 minutes max retry backoff
+const unsigned long CYCLE_INTERVAL = 15000;           // 15 seconds per page
+const unsigned long FULL_REFRESH_INTERVAL = 300000;   // 5 minutes - full refresh to clear ghosting
+const unsigned long WIFI_RECONNECT_INTERVAL = 15000;  // 15 seconds between reconnect attempts
+
 unsigned long lastUpdate = 0;
 unsigned long lastCycle = 0;
 unsigned long lastFullRefresh = 0;
-int updateCount = 0;
+unsigned long lastWifiReconnectAttempt = 0;
+unsigned int consecutiveFetchFailures = 0;
+bool wifiWasConnected = false;
 
-// Data for left and right stops
-StopSchedule leftStop = {};
-StopSchedule rightStop = {};
+// Independent state per stop so failures on one stop never overwrite or mix pages
+struct StopSlot {
+  StopSchedule schedule;
+  bool hasData;
+  bool lastFetchFailed;
+};
+
+struct PageData {
+  StopSlot left;
+  StopSlot right;
+};
+
+PageData pages[NUM_PAGES] = {};
 
 void displayStatus(const char* msg, int y = 250) {
   M5.Display.setFont(&fonts::lgfxJapanGothic_12);
@@ -111,26 +127,34 @@ void drawBusArrival(const BusArrival& bus, int y, int xOffset) {
 }
 
 void drawFooter() {
+  const PageData& page = pages[currentPageIndex];
+  const char* updated = "--:--";
+  if (page.left.schedule.lastUpdated[0] != '\0') {
+    updated = page.left.schedule.lastUpdated;
+  } else if (page.right.schedule.lastUpdated[0] != '\0') {
+    updated = page.right.schedule.lastUpdated;
+  }
+
   M5.Display.setFont(&fonts::lgfxJapanGothic_12);
+  M5.Display.setTextColor(TFT_BLACK);
   M5.Display.setCursor(50, 515);
-  const char* updated = leftStop.lastUpdated[0] != '\0' ? leftStop.lastUpdated : "--:--";
   M5.Display.printf("Atualizado: %s", updated);
   
-  // WiFi signal strength bars
-  int rssi = WiFi.RSSI();
-  int bars = 0;
-  if (rssi > -55) bars = 4;
-  else if (rssi > -65) bars = 3;
-  else if (rssi > -75) bars = 2;
-  else if (rssi > -85) bars = 1;
+  // WiFi connection status and signal strength bars
+  bool wifiConnected = (WiFi.status() == WL_CONNECTED);
+  int bars = rssiToWifiBars(wifiConnected, wifiConnected ? WiFi.RSSI() : 0);
   
-  // Draw WiFi icon with bars
   int wifiX = 880;
   int wifiY = 515;
-  M5.Display.setCursor(wifiX - 30, wifiY);
-  M5.Display.print("WiFi");
+  if (wifiConnected) {
+    M5.Display.setCursor(wifiX - 30, wifiY);
+    M5.Display.print("WiFi");
+  } else {
+    M5.Display.setCursor(wifiX - 55, wifiY);
+    M5.Display.print("WiFi Off");
+  }
   
-  // Draw signal bars (smaller for split view)
+  // Draw signal bars (empty outlines when disconnected)
   for (int i = 0; i < 4; i++) {
     int barHeight = (i + 1) * 3;
     int barX = wifiX + (i * 5);
@@ -189,20 +213,61 @@ bool fetchBusDataForStop(const char* stopCode, StopSchedule& schedule) {
   return true;
 }
 
-bool fetchBusData() {
-  bool leftSuccess = fetchBusDataForStop(STOP_PAIRS[currentPageIndex].leftStop, leftStop);
-  bool rightSuccess = fetchBusDataForStop(STOP_PAIRS[currentPageIndex].rightStop, rightStop);
-  
-  return leftSuccess && rightSuccess;
+bool fetchStopSlot(const char* stopCode, StopSlot& slot) {
+  if (fetchBusDataForStop(stopCode, slot.schedule)) {
+    slot.hasData = true;
+    slot.lastFetchFailed = false;
+    return true;
+  }
+  slot.lastFetchFailed = true;
+  return false;
+}
+
+bool fetchPageData(int pageIndex) {
+  PageData& page = pages[pageIndex];
+  bool leftSuccess = fetchStopSlot(STOP_PAIRS[pageIndex].leftStop, page.left);
+  bool rightSuccess = fetchStopSlot(STOP_PAIRS[pageIndex].rightStop, page.right);
+
+  if (leftSuccess || rightSuccess) {
+    consecutiveFetchFailures = 0;
+    return true;
+  }
+
+  consecutiveFetchFailures++;
+  return false;
+}
+
+void drawStopColumn(const char* stopCode, const StopSlot& slot, int xOffset) {
+  drawStopHeader(stopCode, slot.schedule.stopName, xOffset);
+  if (!slot.hasData) {
+    M5.Display.setFont(&fonts::lgfxJapanGothic_20);
+    M5.Display.setTextColor(TFT_BLACK);
+    M5.Display.setCursor(xOffset + 100, 260);
+    M5.Display.println(slot.lastFetchFailed ? "Erro ao carregar" : "A aguardar dados...");
+  } else if (slot.schedule.arrivalCount == 0) {
+    M5.Display.setFont(&fonts::lgfxJapanGothic_20);
+    M5.Display.setTextColor(TFT_BLACK);
+    M5.Display.setCursor(xOffset + 100, 260);
+    M5.Display.println("Sem autocarros");
+  } else {
+    int maxDisplay = min(slot.schedule.arrivalCount, static_cast<int>(MAX_ARRIVALS));
+    int yPosition = 120;
+    for (int i = 0; i < maxDisplay; i++) {
+      drawBusArrival(slot.schedule.arrivals[i], yPosition, xOffset);
+      yPosition += 38;
+    }
+  }
 }
 
 void displayBusData(bool forceFullRefresh = false) {
   // Use full refresh every 5 minutes to prevent ghosting
-  bool doFullRefresh = forceFullRefresh || (millis() - lastFullRefresh >= FULL_REFRESH_INTERVAL);
+  unsigned long now = millis();
+  bool doFullRefresh = forceFullRefresh ||
+                       isIntervalElapsed(now, lastFullRefresh, FULL_REFRESH_INTERVAL);
   
   if (doFullRefresh) {
     M5.Display.setEpdMode(epd_mode_t::epd_quality);  // High quality full refresh
-    lastFullRefresh = millis();
+    lastFullRefresh = now;
     Serial.println("Full refresh (epd_quality)");
   } else {
     M5.Display.setEpdMode(epd_mode_t::epd_text);  // Text optimized partial refresh
@@ -212,40 +277,31 @@ void displayBusData(bool forceFullRefresh = false) {
   M5.Display.fillScreen(TFT_WHITE);
   drawHeader();
   
-  // Left column
-  drawStopHeader(STOP_PAIRS[currentPageIndex].leftStop, leftStop.stopName, 0);
-  if (leftStop.arrivalCount == 0) {
-    M5.Display.setFont(&fonts::lgfxJapanGothic_20);
-    M5.Display.setTextColor(TFT_BLACK);
-    M5.Display.setCursor(100, 260);
-    M5.Display.println("Sem autocarros");
-  } else {
-    int maxDisplay = min(leftStop.arrivalCount, static_cast<int>(MAX_ARRIVALS));
-    int yPosition = 120;
-    for (int i = 0; i < maxDisplay; i++) {
-      drawBusArrival(leftStop.arrivals[i], yPosition, 0);
-      yPosition += 38;
-    }
-  }
-  
-  // Right column
-  drawStopHeader(STOP_PAIRS[currentPageIndex].rightStop, rightStop.stopName, 480);
-  if (rightStop.arrivalCount == 0) {
-    M5.Display.setFont(&fonts::lgfxJapanGothic_20);
-    M5.Display.setTextColor(TFT_BLACK);
-    M5.Display.setCursor(580, 260);
-    M5.Display.println("Sem autocarros");
-  } else {
-    int maxDisplay = min(rightStop.arrivalCount, static_cast<int>(MAX_ARRIVALS));
-    int yPosition = 120;
-    for (int i = 0; i < maxDisplay; i++) {
-      drawBusArrival(rightStop.arrivals[i], yPosition, 480);
-      yPosition += 38;
-    }
-  }
+  const PageData& page = pages[currentPageIndex];
+  drawStopColumn(STOP_PAIRS[currentPageIndex].leftStop, page.left, 0);
+  drawStopColumn(STOP_PAIRS[currentPageIndex].rightStop, page.right, 480);
   
   drawFooter();
   M5.Display.display();
+}
+
+void refreshCurrentPage(bool forceFullRefresh, bool alwaysRedraw) {
+  bool fetched = false;
+  if (WiFi.status() == WL_CONNECTED) {
+    fetched = fetchPageData(currentPageIndex);
+    if (!fetched) {
+      uint32_t nextRetry = computeRetryIntervalMs(
+        UPDATE_INTERVAL, consecutiveFetchFailures, MAX_RETRY_INTERVAL
+      );
+      Serial.printf("Update failed (%u consecutive), next retry in %lu s\n",
+                    consecutiveFetchFailures, static_cast<unsigned long>(nextRetry / 1000));
+    }
+  }
+  lastUpdate = millis();
+
+  if (fetched || alwaysRedraw) {
+    displayBusData(forceFullRefresh);
+  }
 }
 
 void setup() {
@@ -272,8 +328,9 @@ void setup() {
   M5.Display.setFont(&fonts::lgfxJapanGothic_16);
   displayStatus("Connecting to WiFi...", 150);
   
-  // Connect to WiFi
+  // Connect to WiFi with automatic reconnection enabled
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   
   int attempts = 0;
@@ -282,26 +339,29 @@ void setup() {
     attempts++;
   }
   
-  if (WiFi.status() != WL_CONNECTED) {
-    displayStatus("WiFi connection failed!", 200);
-    return;
-  }
-  
-  Serial.println("WiFi connected!");
-  displayStatus("WiFi connected!", 200);
-  delay(1000);
-  
-  // Initial fetch
-  displayStatus("Fetching bus data...", 250);
-  if (fetchBusData()) {
-    Serial.println("Initial data loaded!");
-    displayBusData(true);  // Force full refresh on startup
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiWasConnected = true;
+    Serial.println("WiFi connected!");
+    displayStatus("WiFi connected!", 200);
+    delay(1000);
+    
+    // Initial fetch (always render layout even if one or both stops fail)
+    displayStatus("Fetching bus data...", 250);
+    fetchPageData(currentPageIndex);
+    displayBusData(true);
   } else {
-    displayStatus("Failed to fetch bus data", 300);
+    wifiWasConnected = false;
+    Serial.println("WiFi connection failed at startup, will retry in background");
+    displayStatus("WiFi offline - retrying...", 200);
+    delay(1000);
+    displayBusData(true);
   }
   
-  lastUpdate = millis();
-  lastFullRefresh = millis();
+  unsigned long now = millis();
+  lastUpdate = now;
+  lastCycle = now;
+  lastFullRefresh = now;
+  lastWifiReconnectAttempt = now;
 }
 
 void loop() {
@@ -309,66 +369,77 @@ void loop() {
   
   unsigned long now = millis();
   
+  // Monitor WiFi state and trigger non-blocking periodic reconnects when offline
+  bool wifiConnected = (WiFi.status() == WL_CONNECTED);
+  if (!wifiConnected) {
+    if (wifiWasConnected) {
+      Serial.println("WiFi disconnected!");
+      wifiWasConnected = false;
+      lastWifiReconnectAttempt = now;
+      displayBusData(false);  // Reflect offline state in footer
+    }
+    if (isIntervalElapsed(now, lastWifiReconnectAttempt, WIFI_RECONNECT_INTERVAL)) {
+      Serial.println("Retrying WiFi connection...");
+      WiFi.reconnect();
+      lastWifiReconnectAttempt = now;
+    }
+  } else if (!wifiWasConnected) {
+    Serial.println("WiFi reconnected!");
+    wifiWasConnected = true;
+    consecutiveFetchFailures = 0;
+    refreshCurrentPage(false, true);
+    lastCycle = millis();
+    delay(100);
+    return;
+  }
+
+  uint32_t retryInterval = computeRetryIntervalMs(
+    UPDATE_INTERVAL, consecutiveFetchFailures, MAX_RETRY_INTERVAL
+  );
+  
   // Touch screen control - divide screen into 3 zones
   auto touch = M5.Touch.getDetail();
   if (touch.wasPressed()) {
     int touchX = touch.x;
     int screenWidth = M5.Display.width();
     
-    // Left third: Previous page
     if (touchX < screenWidth / 3) {
-      currentPageIndex = (currentPageIndex - 1 + NUM_PAGES) % NUM_PAGES;
+      // Left third: Previous page
+      currentPageIndex = prevPageIndex(currentPageIndex, NUM_PAGES);
       Serial.printf("\n--- Touch: Previous page -> %d/%d ---\n", currentPageIndex + 1, NUM_PAGES);
-      
-      if (fetchBusData()) {
-        displayBusData();
-      }
-      lastCycle = now;  // Reset auto-cycle timer
-    }
-    // Middle third: Force full refresh
-    else if (touchX < (screenWidth * 2) / 3) {
+      refreshCurrentPage(false, true);
+      lastCycle = millis();
+    } else if (touchX < (screenWidth * 2) / 3) {
+      // Middle third: Force full refresh and reset retry backoff
       Serial.printf("\n--- Touch: Full refresh page %d/%d ---\n", currentPageIndex + 1, NUM_PAGES);
-      
-      if (fetchBusData()) {
-        displayBusData(true);  // Force full refresh
-      }
-      lastUpdate = now;  // Reset update timer
-      lastCycle = now;   // Reset cycle timer
-      lastFullRefresh = now;  // Reset full refresh timer
-    }
-    // Right third: Next page
-    else {
-      currentPageIndex = (currentPageIndex + 1) % NUM_PAGES;
+      consecutiveFetchFailures = 0;
+      refreshCurrentPage(true, true);
+      lastCycle = millis();
+    } else {
+      // Right third: Next page
+      currentPageIndex = nextPageIndex(currentPageIndex, NUM_PAGES);
       Serial.printf("\n--- Touch: Next page -> %d/%d ---\n", currentPageIndex + 1, NUM_PAGES);
-      
-      if (fetchBusData()) {
-        displayBusData();
-      }
-      lastCycle = now;  // Reset auto-cycle timer
+      refreshCurrentPage(false, true);
+      lastCycle = millis();
     }
-  }
-  
-  // Auto-cycle through pages every 15 seconds
-  if (now - lastCycle >= CYCLE_INTERVAL) {
-    currentPageIndex = (currentPageIndex + 1) % NUM_PAGES;
+  } else if (NUM_PAGES > 1 && isIntervalElapsed(now, lastCycle, CYCLE_INTERVAL)) {
+    // Auto-cycle through pages every 15 seconds (respects retry backoff when API is failing)
+    currentPageIndex = nextPageIndex(currentPageIndex, NUM_PAGES);
     Serial.printf("\n--- Auto-cycle to page %d/%d ---\n", currentPageIndex + 1, NUM_PAGES);
     
-    if (fetchBusData()) {
-      displayBusData();
-    }
-    lastCycle = now;
-  }
-  
-  // Full update of all data every 30 seconds
-  if (now - lastUpdate >= UPDATE_INTERVAL) {
-    Serial.println("\n--- Full data refresh ---");
-    
-    if (fetchBusData()) {
-      displayBusData();
-      lastUpdate = now;
+    bool allowFetch = wifiConnected &&
+                      (consecutiveFetchFailures == 0 ||
+                       isIntervalElapsed(now, lastUpdate, retryInterval));
+    if (allowFetch) {
+      refreshCurrentPage(false, true);
     } else {
-      Serial.println("Update failed, will retry next interval");
+      displayBusData(false);
     }
+    lastCycle = millis();
+  } else if (wifiConnected && isIntervalElapsed(now, lastUpdate, retryInterval)) {
+    // Periodic data refresh (single-page mode or retry after backoff)
+    Serial.println("\n--- Periodic data refresh ---");
+    refreshCurrentPage(false, false);
   }
   
   delay(100);  // Reduced delay for more responsive touch
