@@ -129,9 +129,14 @@ class FixedBufferStream : public Stream {
 
 }  // namespace
 
+extern const uint8_t kRootCaCrtBundleStart[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t kRootCaCrtBundleEnd[] asm("_binary_x509_crt_bundle_end");
+
 void StcpClient::begin() {
-  // TODO(#8): Verify stcp.pt root CA chain on-device and switch to esp_crt_bundle.
-  client_.setInsecure();
+  // Verify stcp.pt (DigiCert Global Root G2) against ESP-IDF's built-in root CA bundle.
+  client_.setCACertBundle(
+      kRootCaCrtBundleStart,
+      static_cast<size_t>(kRootCaCrtBundleEnd - kRootCaCrtBundleStart));
   http_.setReuse(true);
   http_.setTimeout(HTTP_TIMEOUT_MS);
   http_.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
