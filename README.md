@@ -46,14 +46,14 @@ nano credentials.h  # Add your WiFi SSID and password (2.4GHz network)
 ```
 
 ### 4. Configure Bus Stops (Optional)
-Edit `BusDisplay/BusDisplay.ino` to change monitored stop pairs (left and right columns):
+Edit `BusDisplay/config.h` to change monitored stop pairs (left and right columns):
 ```cpp
-const StopPair STOP_PAIRS[] = {
+constexpr StopPair STOP_PAIRS[] = {
   {"PPR2", "PPR1"},
   {"STLZ1", "STLZ2"}
 };
-const int NUM_PAGES = 2;
 ```
+(`NUM_PAGES` is derived automatically from `STOP_PAIRS`.)
 
 Find stop codes at: https://www.stcp.pt/
 
@@ -70,11 +70,19 @@ arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem
 ```
 bus-display/
 ├── BusDisplay/                     # Arduino sketch (folder name must match .ino)
-│   ├── BusDisplay.ino             # Main sketch
+│   ├── BusDisplay.ino             # Main orchestrator (WiFi, touch, timers)
+│   ├── config.h                   # Stop pairs, API base URL, intervals
+│   ├── stop_cache.h               # Per-stop freshness cache helpers
+│   ├── stcp_client.{h,cpp}        # Persistent keep-alive HTTPS/streaming client
+│   ├── stcp_parser.{h,cpp}        # Null-safe filtered JSON parser
+│   ├── display_ui.{h,cpp}         # PaperS3 e-ink layout & rendering
+│   ├── text_utils.{h,cpp}         # UTF-8 truncation & Porto DST time formatting
+│   ├── runtime_utils.h            # RSSI bars, retry backoff, wrap-safe timers
 │   ├── credentials.h              # Your WiFi credentials (gitignored)
 │   └── credentials.h.example      # Credentials template
+├── tests/                         # Host-side C++17 unit tests (run in CI)
 ├── README.md                      # This file
-└── PROJECT_NOTES.md              # Detailed documentation
+└── PROJECT_NOTES.md              # Hardware & development notes
 ```
 
 **Note:** Arduino requires the sketch file (`BusDisplay.ino`) to be in a folder with the exact same name (`BusDisplay/`). This is Arduino's standard convention.
@@ -113,20 +121,20 @@ Touch resets the auto-cycle timer, allowing manual browsing without auto-switchi
 ## Configuration
 
 ### Changing Bus Stops
-Edit `STOP_PAIRS[]` and `NUM_PAGES` in `BusDisplay/BusDisplay.ino`:
+Edit `STOP_PAIRS[]` in `BusDisplay/config.h` (`NUM_PAGES` updates automatically):
 ```cpp
-const StopPair STOP_PAIRS[] = {
+constexpr StopPair STOP_PAIRS[] = {
   {"YOUR_LEFT_1", "YOUR_RIGHT_1"},
   {"YOUR_LEFT_2", "YOUR_RIGHT_2"}
 };
-const int NUM_PAGES = 2;  // Must match number of pairs
 ```
 
 ### Adjusting Update Intervals
+Edit `BusDisplay/config.h`:
 ```cpp
-const unsigned long UPDATE_INTERVAL = 30000;        // Data refresh (ms)
-const unsigned long CYCLE_INTERVAL = 15000;         // Page rotation (ms)
-const unsigned long FULL_REFRESH_INTERVAL = 300000; // Full refresh to clear ghosting (ms)
+constexpr uint32_t UPDATE_INTERVAL_MS = 30000;        // Per-stop cache TTL & refresh
+constexpr uint32_t CYCLE_INTERVAL_MS = 15000;         // Page rotation
+constexpr uint32_t FULL_REFRESH_INTERVAL_MS = 300000; // Full refresh to clear ghosting
 ```
 
 ## Project Status
