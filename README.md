@@ -83,7 +83,7 @@ bus-display/
 
 ### Current Stop Pairs Monitored
 Each page shows two stops side by side (left and right columns):
-1. **Page 1:** `PPR2` & `PPR1` — Pça. da República
+1. **Page 1:** `PPR2` & `PPR1` — Parque da Prelada
 2. **Page 2:** `STLZ1` & `STLZ2` — Sta. Luzia
 
 The display automatically cycles through pages every 15 seconds, showing up to 10 upcoming bus arrivals per stop.

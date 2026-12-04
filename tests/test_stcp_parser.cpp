@@ -152,6 +152,67 @@ void testMalformedJsonPreservesExistingSchedule() {
   EXPECT_EQ(schedule.arrivalCount, 1);
 }
 
+void testRealCapturedPpr2Payload() {
+  const char* json = R"json({"stop_id":"PPR2","stop_name":"PARQUE DA PRELADA","arrivals":[{"route_short_name":"508","route_long_name":"","route_color":"#F5D24C","route_text_color":"#000000","trip_headsign":"BOAVISTA - B.SUCESSO*","estimated_arrival_time":"2026-12-04T00:00:06+00:00","scheduled_arrival_time":null,"delay_minutes":4.7,"arrival_minutes":5,"status":"ON_TIME","vehicle_id":null,"trip_id":"508_0_2|346|D1|T11|N7"},{"route_short_name":"602","route_long_name":"","route_color":"#51a931","route_text_color":"#FFFFFF","trip_headsign":"CORDOARIA*","estimated_arrival_time":"2026-12-04T00:20:07+00:00","scheduled_arrival_time":null,"delay_minutes":0,"arrival_minutes":25,"status":"ON_TIME","vehicle_id":null,"trip_id":"602_1_2|346|D1|T6|N20"},{"route_short_name":"508","route_long_name":"","route_color":"#F5D24C","route_text_color":"#000000","trip_headsign":"BOAVISTA - B.SUCESSO*","estimated_arrival_time":"2026-12-04T00:55:25+00:00","scheduled_arrival_time":null,"delay_minutes":0,"arrival_minutes":61,"status":"ON_TIME","vehicle_id":null,"trip_id":"508_0_2|346|D1|T10|N11"}],"last_updated":"2026-12-03T23:54:18+00:00","data_source":"realtime"})json";
+
+  StopSchedule schedule = {};
+  EXPECT_TRUE(parseStopRealtimeJson(json, std::strlen(json), schedule));
+  EXPECT_STREQ(schedule.stopName, "PARQUE DA PRELADA");
+  EXPECT_STREQ(schedule.lastUpdated, "23:54");
+  EXPECT_STREQ(schedule.dataSource, "realtime");
+  EXPECT_EQ(schedule.arrivalCount, 3);
+
+  EXPECT_STREQ(schedule.arrivals[0].route, "508");
+  EXPECT_STREQ(schedule.arrivals[0].headsign, "BOAVISTA - B.SUCESSO*");
+  EXPECT_EQ(schedule.arrivals[0].minutes, 5);
+  EXPECT_TRUE(schedule.arrivals[0].hasDelay);
+  EXPECT_TRUE(schedule.arrivals[0].delayMinutes > 4.6f && schedule.arrivals[0].delayMinutes < 4.8f);
+
+  EXPECT_STREQ(schedule.arrivals[1].route, "602");
+  EXPECT_EQ(schedule.arrivals[1].minutes, 25);
+
+  EXPECT_EQ(schedule.arrivals[2].minutes, 61);
+}
+
+void testFloatMinutesAndRouteFallback() {
+  const char* json = R"json({
+    "stop_name": "Aliados",
+    "last_updated": "2026-01-17T10:00:00Z",
+    "data_source": "scheduled",
+    "arrivals": [
+      {
+        "route_short_name": "",
+        "route_long_name": "ZC",
+        "trip_headsign": "Trindade",
+        "arrival_minutes": 4.6,
+        "delay_minutes": null,
+        "status": "CANCELLED"
+      },
+      {
+        "route_short_name": null,
+        "route_long_name": "1M",
+        "trip_headsign": "Matosinhos",
+        "arrival_minutes": true,
+        "delay_minutes": false
+      }
+    ]
+  })json";
+
+  StopSchedule schedule = {};
+  EXPECT_TRUE(parseStopRealtimeJson(json, std::strlen(json), schedule));
+  EXPECT_STREQ(schedule.dataSource, "scheduled");
+  EXPECT_EQ(schedule.arrivalCount, 2);
+
+  EXPECT_STREQ(schedule.arrivals[0].route, "ZC");
+  EXPECT_EQ(schedule.arrivals[0].minutes, 5);
+  EXPECT_TRUE(!schedule.arrivals[0].hasDelay);
+  EXPECT_STREQ(schedule.arrivals[0].status, "CANCELLED");
+
+  EXPECT_STREQ(schedule.arrivals[1].route, "1M");
+  EXPECT_EQ(schedule.arrivals[1].minutes, ARRIVAL_MINUTES_UNKNOWN);
+  EXPECT_TRUE(!schedule.arrivals[1].hasDelay);
+}
+
 }  // namespace
 
 int main() {
@@ -159,6 +220,8 @@ int main() {
   testNullAndMissingFields();
   testEmptyAndOverflowArrivals();
   testMalformedJsonPreservesExistingSchedule();
+  testRealCapturedPpr2Payload();
+  testFloatMinutesAndRouteFallback();
 
   if (gFailures > 0) {
     std::fprintf(stderr, "%d test(s) failed.\n", gFailures);

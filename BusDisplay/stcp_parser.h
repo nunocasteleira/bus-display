@@ -10,6 +10,8 @@ struct BusArrival {
   char route[16];
   char headsign[64];
   int minutes;
+  float delayMinutes;
+  bool hasDelay;
   char status[24];
   char color[16];
 };
@@ -17,14 +19,16 @@ struct BusArrival {
 struct StopSchedule {
   char stopName[64];
   char lastUpdated[16];
+  char dataSource[16];
   BusArrival arrivals[MAX_ARRIVALS];
   int arrivalCount;
 };
 
 // Parses an STCP `/api/stops/{id}/realtime` JSON payload into `out`.
-// Uses null-safe defaults (never producing literal "null" strings), caps
-// arrivals at MAX_ARRIVALS, converts `last_updated` to Porto local time
-// ("HH:MM"), and sets missing/null `arrival_minutes` to ARRIVAL_MINUTES_UNKNOWN.
+// Uses an ArduinoJson filter to skip unused fields, null-safe defaults (never
+// producing literal "null" strings), route_long_name fallback when
+// route_short_name is empty, rounded int/float arrival_minutes, caps arrivals
+// at MAX_ARRIVALS, and converts `last_updated` to Porto local time ("HH:MM").
 // Returns true on valid JSON object input; on failure `out` is left unchanged.
 bool parseStopRealtimeJson(const char* json, size_t len, StopSchedule& out);
 
