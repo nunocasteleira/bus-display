@@ -64,6 +64,11 @@ jobs:
           /tmp/test_stop_cache
 
           g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            BusDisplay/text_utils.cpp tests/test_ui_layout.cpp \
+            -o /tmp/test_ui_layout
+          /tmp/test_ui_layout
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
             -isystem "$HOME/Arduino/libraries/ArduinoJson/src" \
             BusDisplay/text_utils.cpp BusDisplay/stcp_parser.cpp tests/test_stcp_parser.cpp \
             -o /tmp/test_stcp_parser
