@@ -42,12 +42,25 @@ class Gt911TouchPoller {
 
   bool isEnabled() const { return enabled_; }
 
-  void drainAfterBusy() {
+  void drainAfterBusy(uint32_t nowMs) {
     if (!enabled_) {
       return;
     }
+    static constexpr uint8_t kStatusReg[2] = {0x81, 0x4E};
+    uint8_t status = 0;
+    bool readOk =
+        lgfx::i2c::transactionWriteRead(port_, addr_, kStatusReg, 2, &status, 1, freq_).has_value();
     clearStatus();
-    isPressed_ = false;
+
+    if (readOk && (status & 0x80) != 0 && (status & 0x0F) == 0) {
+      // Release sample was already waiting: clear the latch immediately.
+      isPressed_ = false;
+    } else if (isPressed_) {
+      // Preserve the held-contact latch so keeping a finger down does not
+      // repeatedly re-fire actions; if release was lost during blocking work,
+      // the 120ms idle timeout in pollPress() clears isPressed_ safely.
+      lastContactMs_ = nowMs;
+    }
   }
 
   bool pollPress(int& outX, int& outY, uint32_t nowMs) {
@@ -362,7 +375,7 @@ void loop() {
   int touchY = 0;
   if (touchPoller.pollPress(touchX, touchY, now)) {
     handleTouch(touchX, touchY, wifiConnected);
-    touchPoller.drainAfterBusy();
+    touchPoller.drainAfterBusy(millis());
   } else if (NUM_PAGES > 1 && isIntervalElapsed(now, lastCycleMs, CYCLE_INTERVAL_MS)) {
     int target = nextPageIndex(currentPageIndex, NUM_PAGES);
     Serial.printf("\n--- Auto-cycle to page %d/%d ---\n", target + 1, NUM_PAGES);
@@ -370,7 +383,7 @@ void loop() {
                       (consecutiveFetchFailures == 0 ||
                        isIntervalElapsed(now, lastUpdateMs, retryInterval));
     navigateToPage(target, allowFetch, false);
-    touchPoller.drainAfterBusy();
+    touchPoller.drainAfterBusy(millis());
   } else if (wifiConnected && isIntervalElapsed(now, lastUpdateMs, retryInterval)) {
     Serial.println("\n--- Periodic data refresh ---");
     FetchOutcome outcome = fetchPageIfNeeded(currentPageIndex, false, now);
@@ -379,7 +392,7 @@ void loop() {
     } else if (outcome == FetchOutcome::NotNeeded) {
       lastUpdateMs = now;
     }
-    touchPoller.drainAfterBusy();
+    touchPoller.drainAfterBusy(millis());
   }
 
   delay(LOOP_POLL_DELAY_MS);
