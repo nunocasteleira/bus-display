@@ -26,14 +26,7 @@ bool extractNumericDouble(JsonVariantConst var, double& outValue) {
   return false;
 }
 
-}  // namespace
-
-bool parseStopRealtimeJson(const char* json, size_t len, StopSchedule& out) {
-  if (json == nullptr || len == 0) {
-    return false;
-  }
-
-  JsonDocument filter;
+void buildStopRealtimeFilter(JsonDocument& filter) {
   filter["stop_name"] = true;
   filter["last_updated"] = true;
   filter["data_source"] = true;
@@ -45,11 +38,10 @@ bool parseStopRealtimeJson(const char* json, size_t len, StopSchedule& out) {
   arrivalFilter["delay_minutes"] = true;
   arrivalFilter["status"] = true;
   arrivalFilter["route_color"] = true;
+}
 
-  JsonDocument doc;
-  DeserializationError error =
-    deserializeJson(doc, json, len, DeserializationOption::Filter(filter));
-  if (error || !doc.is<JsonObject>()) {
+bool populateStopSchedule(const JsonDocument& doc, StopSchedule& out) {
+  if (!doc.is<JsonObjectConst>()) {
     return false;
   }
 
@@ -109,3 +101,53 @@ bool parseStopRealtimeJson(const char* json, size_t len, StopSchedule& out) {
   out = parsed;
   return true;
 }
+
+}  // namespace
+
+bool parseStopRealtimeJson(const char* json, size_t len, StopSchedule& out) {
+  if (json == nullptr || len == 0) {
+    return false;
+  }
+
+  JsonDocument filter;
+  buildStopRealtimeFilter(filter);
+
+  JsonDocument doc;
+  DeserializationError error =
+    deserializeJson(doc, json, len, DeserializationOption::Filter(filter));
+  if (error) {
+    return false;
+  }
+
+  return populateStopSchedule(doc, out);
+}
+
+#ifdef ARDUINO
+bool parseStopRealtimeStream(Stream& stream, StopSchedule& out) {
+  JsonDocument filter;
+  buildStopRealtimeFilter(filter);
+
+  JsonDocument doc;
+  DeserializationError error =
+    deserializeJson(doc, stream, DeserializationOption::Filter(filter));
+  if (error) {
+    return false;
+  }
+
+  return populateStopSchedule(doc, out);
+}
+#else
+bool parseStopRealtimeStream(std::istream& stream, StopSchedule& out) {
+  JsonDocument filter;
+  buildStopRealtimeFilter(filter);
+
+  JsonDocument doc;
+  DeserializationError error =
+    deserializeJson(doc, stream, DeserializationOption::Filter(filter));
+  if (error) {
+    return false;
+  }
+
+  return populateStopSchedule(doc, out);
+}
+#endif

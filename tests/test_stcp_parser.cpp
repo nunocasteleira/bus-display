@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 
 #include "stcp_parser.h"
@@ -213,6 +214,25 @@ void testFloatMinutesAndRouteFallback() {
   EXPECT_TRUE(!schedule.arrivals[1].hasDelay);
 }
 
+void testStreamingParser() {
+  const char* json = R"json({"stop_id":"PPR2","stop_name":"PARQUE DA PRELADA","arrivals":[{"route_short_name":"508","route_long_name":"","trip_headsign":"BOAVISTA - B.SUCESSO*","delay_minutes":4.7,"arrival_minutes":5,"status":"ON_TIME","trip_id":"508_0_2|346"}],"last_updated":"2026-12-03T23:54:18+00:00","data_source":"realtime"})json";
+
+  std::istringstream validStream(json);
+  StopSchedule schedule = {};
+  EXPECT_TRUE(parseStopRealtimeStream(validStream, schedule));
+  EXPECT_STREQ(schedule.stopName, "PARQUE DA PRELADA");
+  EXPECT_STREQ(schedule.lastUpdated, "23:54");
+  EXPECT_STREQ(schedule.dataSource, "realtime");
+  EXPECT_EQ(schedule.arrivalCount, 1);
+  EXPECT_STREQ(schedule.arrivals[0].route, "508");
+  EXPECT_EQ(schedule.arrivals[0].minutes, 5);
+
+  std::istringstream brokenStream("{truncated");
+  EXPECT_TRUE(!parseStopRealtimeStream(brokenStream, schedule));
+  EXPECT_STREQ(schedule.stopName, "PARQUE DA PRELADA");
+  EXPECT_EQ(schedule.arrivalCount, 1);
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +242,7 @@ int main() {
   testMalformedJsonPreservesExistingSchedule();
   testRealCapturedPpr2Payload();
   testFloatMinutesAndRouteFallback();
+  testStreamingParser();
 
   if (gFailures > 0) {
     std::fprintf(stderr, "%d test(s) failed.\n", gFailures);
