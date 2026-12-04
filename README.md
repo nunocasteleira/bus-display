@@ -8,14 +8,15 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 - **Connectivity:** WiFi 2.4GHz
 
 ## Features
-- ✅ Real-time STCP bus arrival times
+- ✅ Real-time STCP bus arrival times (verified TLS via ESP-IDF `x509_crt_bundle`)
 - ✅ Split-screen paired stop monitoring (2 stops per page, 2 pages)
-- ✅ Auto-cycling pages (15s per page)
-- ✅ Auto-refresh every 30 seconds
-- ✅ Shows route badge, destination, and arrival time (up to 10 arrivals per stop)
-- ✅ WiFi signal bars and last update timestamp
-- ✅ Touchscreen navigation (left/middle/right zones)
-- ✅ Fast partial refresh (`epd_text`) with periodic full refresh (`epd_quality`)
+- ✅ Declarative C++ component UI rendered onto an offscreen PSRAM `M5Canvas` with dirty-checking
+- ✅ **Grouped by Line (`Por linha`, default)** & **Chronological (`Ordem`)** views — toggle instantly from cache
+- ✅ Dynamic collision-free monochrome route badges (5 high-contrast e-ink styles consistent across columns)
+- ✅ Top status rail with live indicator, `STCP · HH:MM`, page dots, view-mode switch, battery `%`/charging, and WiFi bars
+- ✅ Auto-cycling pages (30s per page) & 60s per-stop cache refresh with WiFi modem sleep
+- ✅ Gentle partial refreshes (`epd_fast`) with periodic full refreshes (`epd_quality` every 15 min / 20 partials)
+- ✅ Direct GT911 touchscreen poller (top-rail mode toggle + left/middle/right body zones)
 - ✅ Portuguese language interface with UTF-8 support
 
 ## Quick Start
@@ -70,12 +71,15 @@ arduino-cli upload --fqbn m5stack:esp32:m5stack_papers3 --port /dev/tty.usbmodem
 ```
 bus-display/
 ├── BusDisplay/                     # Arduino sketch (folder name must match .ino)
-│   ├── BusDisplay.ino             # Main orchestrator (WiFi, touch, timers)
+│   ├── BusDisplay.ino             # Main orchestrator (WiFi, GT911 touch, timers)
 │   ├── config.h                   # Stop pairs, API base URL, intervals
 │   ├── stop_cache.h               # Per-stop freshness cache helpers
-│   ├── stcp_client.{h,cpp}        # Persistent keep-alive HTTPS/streaming client
+│   ├── stcp_client.{h,cpp}        # Persistent keep-alive HTTPS/streaming client (x509_crt_bundle)
 │   ├── stcp_parser.{h,cpp}        # Null-safe filtered JSON parser
-│   ├── display_ui.{h,cpp}         # PaperS3 e-ink layout & rendering
+│   ├── theme.h                    # 16-level grayscale palette, spacing, layout tokens
+│   ├── ui_layout.h                # Pure Rect/layout, route grouping, badge map, dirty-check digest
+│   ├── ui_components.{h,cpp}      # Stateless declarative components (TopRail, StopHeader, RouteBadge, Rows)
+│   ├── display_ui.{h,cpp}         # Offscreen PSRAM M5Canvas renderer & EPD refresh scheduler
 │   ├── text_utils.{h,cpp}         # UTF-8 truncation & Porto DST time formatting
 │   ├── runtime_utils.h            # RSSI bars, retry backoff, wrap-safe timers
 │   ├── credentials.h              # Your WiFi credentials (gitignored)
@@ -94,29 +98,27 @@ Each page shows two stops side by side (left and right columns):
 1. **Page 1:** `PPR2` & `PPR1` — Parque da Prelada
 2. **Page 2:** `STLZ1` & `STLZ2` — Sta. Luzia
 
-The display automatically cycles through pages every 15 seconds, showing up to 10 upcoming bus arrivals per stop.
+The display automatically cycles through pages every 30 seconds, showing up to 5 grouped routes (with staggered follow-up times) or 6 chronological arrivals per stop.
 
 ### Touchscreen Controls
-The display is divided into three touch zones:
+- **Tap Top Rail Switch (`Por linha` / `Ordem`)** → Toggle Grouped ↔ Chronological view instantly from cache (no network fetch)
+- **Tap Left Third (body)** → Previous page (instant from cache + `epd_fast`)
+- **Tap Middle Third (body)** → Force full refresh + fetch new data (`epd_quality`, clears ghosting)
+- **Tap Right Third (body)** → Next page (instant from cache + `epd_fast`)
 
-- **Tap Left Third** → Previous page (partial refresh)
-- **Tap Middle Third** → Force full refresh + fetch new data (clears ghosting)
-- **Tap Right Third** → Next page (partial refresh)
-
-Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 15 seconds.
+Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 30 seconds.
 
 ### Refresh Modes
-- **Partial Refresh (`epd_text`):** Fast updates for page cycling — optimized for text clarity
-- **Full Refresh (`epd_quality`):** High quality refresh every 5 minutes or when middle-tapping — clears accumulated ghosting
+- **Dirty-Checking:** Skips e-ink updates completely when the rendered page state hash hasn't changed.
+- **Fast Partial Refresh (`epd_fast`):** Updates only changed pixels with zero full-screen flash for page cycling and view toggles.
+- **Full Refresh (`epd_quality`):** High-quality refresh on boot, every 20 partial refreshes / 15 minutes, or on middle-tap to clear accumulated ghosting.
 
 ### On-Screen Display
-- Page indicator (e.g., `Page 1/2`)
-- Left and right stop codes and names
-- Bus route number badge (inverted black pill)
-- Destination/headsign (truncated to fit column)
-- Arrival time (`Agora` or minutes)
-- Last update timestamp (`Atualizado: HH:MM`)
-- WiFi signal strength bars
+- Top utility rail: live indicator dot, `STCP · HH:MM` (or `Horário` for schedule-only feeds), page dots, `Por linha | Ordem` toggle, battery icon + `%` (with charging bolt), and WiFi signal bars (`WiFi Off` when disconnected)
+- Single-line stop headers: bold stop name + monospace stop code above a 4px anchor rule (with `!` stale indicator if a refresh fails)
+- Dynamic collision-free monochrome route badges (5 styles consistent across both columns)
+- Destination/headsign (UTF-8 truncated to fit) + muted `+Xm atraso` when delayed `>= 3` minutes
+- Right-aligned arrival time (`Agora` or minutes) with follow-up times (`19m · 44m`) in Grouped view
 
 ## Configuration
 
@@ -132,9 +134,10 @@ constexpr StopPair STOP_PAIRS[] = {
 ### Adjusting Update Intervals
 Edit `BusDisplay/config.h`:
 ```cpp
-constexpr uint32_t UPDATE_INTERVAL_MS = 30000;        // Per-stop cache TTL & refresh
-constexpr uint32_t CYCLE_INTERVAL_MS = 15000;         // Page rotation
-constexpr uint32_t FULL_REFRESH_INTERVAL_MS = 300000; // Full refresh to clear ghosting
+constexpr uint32_t UPDATE_INTERVAL_MS = 60000;          // 60s per-stop cache TTL & refresh
+constexpr uint32_t CYCLE_INTERVAL_MS = 30000;           // 30s page rotation
+constexpr uint32_t FULL_REFRESH_INTERVAL_MS = 900000;   // 15m full refresh to clear ghosting
+constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 20;       // Clear ghosting every 20 partials
 ```
 
 ## Project Status

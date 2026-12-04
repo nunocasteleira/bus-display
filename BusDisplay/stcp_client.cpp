@@ -145,6 +145,7 @@ void StcpClient::begin() {
 void StcpClient::resetConnection() {
   http_.end();
   client_.stop();
+  hasActiveConn_ = false;
 }
 
 bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
@@ -163,24 +164,41 @@ bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
     return false;
   }
 
-  Serial.printf("Fetching: %s\n", url);
-
-  if (!http_.begin(client_, url)) {
-    Serial.println("HTTP begin failed");
+  // Proactively recycle TLS sockets that have sat idle longer than Apache's
+  // KeepAliveTimeout so we don't pay a stale-socket -5 error on the next cycle.
+  if (hasActiveConn_ && (millis() - lastActivityMs_ >= KEEP_ALIVE_IDLE_MAX_MS)) {
     resetConnection();
-    return false;
   }
 
-  http_.addHeader("Accept", "application/json");
-  http_.addHeader("Accept-Encoding", "identity");
+  Serial.printf("Fetching: %s\n", url);
 
-  int httpCode = http_.GET();
-  if (httpCode != HTTP_CODE_OK) {
+  int httpCode = 0;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    bool wasReused = hasActiveConn_;
+    if (!http_.begin(client_, url)) {
+      Serial.println("HTTP begin failed");
+      resetConnection();
+      return false;
+    }
+
+    http_.addHeader("Accept", "application/json");
+    http_.addHeader("Accept-Encoding", "identity");
+
+    httpCode = http_.GET();
+    if (httpCode == HTTP_CODE_OK) {
+      break;
+    }
+
     Serial.printf("HTTP Error: %d\n", httpCode);
     if (httpCode < 0) {
       resetConnection();
+      if (wasReused && attempt == 0) {
+        Serial.println("Retrying on fresh TLS connection...");
+        continue;
+      }
     } else {
       http_.end();
+      hasActiveConn_ = false;
     }
     return false;
   }
@@ -209,6 +227,8 @@ bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
 
   if (parsed && keepAliveClean) {
     http_.end();
+    hasActiveConn_ = true;
+    lastActivityMs_ = millis();
   } else {
     resetConnection();
   }
