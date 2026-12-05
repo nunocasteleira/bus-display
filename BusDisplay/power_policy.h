@@ -138,6 +138,7 @@ struct SleepScheduleInput {
   PowerSource source;
   bool touchAwakeGraceActive;
   bool touchContactActive;
+  bool fetchBusy;
   uint32_t nowMs;
   int numPages;
   uint32_t lastCycleMs;
@@ -155,7 +156,8 @@ struct SleepScheduleInput {
 // before the next scheduled page cycle, data refresh, or Wi-Fi retry.
 // Returns 0 when the device should stay awake in the polling loop.
 inline uint32_t computeNextLightSleepMs(const SleepScheduleInput& in) {
-  if (in.source != PowerSource::Battery || in.touchAwakeGraceActive || in.touchContactActive) {
+  if (in.source != PowerSource::Battery || in.touchAwakeGraceActive || in.touchContactActive ||
+      in.fetchBusy) {
     return 0;
   }
 

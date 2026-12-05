@@ -128,6 +128,7 @@ void testComputeNextLightSleepMs() {
       PowerSource::Battery,
       false,   // touchAwakeGraceActive
       false,   // touchContactActive
+      false,   // fetchBusy
       100000,  // nowMs
       2,       // numPages
       100000,  // lastCycleMs
@@ -149,7 +150,7 @@ void testComputeNextLightSleepMs() {
   usb.source = PowerSource::Usb;
   assert(computeNextLightSleepMs(usb) == 0);
 
-  // Touch awake grace or active contact keeps loop responsive
+  // Touch awake grace, active contact, or in-flight Core-0 fetch keeps loop awake
   auto grace = base;
   grace.touchAwakeGraceActive = true;
   assert(computeNextLightSleepMs(grace) == 0);
@@ -157,6 +158,10 @@ void testComputeNextLightSleepMs() {
   auto contact = base;
   contact.touchContactActive = true;
   assert(computeNextLightSleepMs(contact) == 0);
+
+  auto fetching = base;
+  fetching.fetchBusy = true;
+  assert(computeNextLightSleepMs(fetching) == 0);
 
   // Single-page setup ignores cycle interval and sleeps until refresh (60s)
   auto singlePage = base;

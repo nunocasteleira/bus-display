@@ -14,9 +14,10 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 - ✅ **Grouped by Line (`Por linha`, default)** & **Chronological (`Ordem`)** views — toggle instantly from cache
 - ✅ Dynamic collision-free monochrome route badges (5 high-contrast e-ink styles consistent across columns)
 - ✅ Top status rail with live indicator, `STCP · HH:MM`, page dots, view-mode switch, battery `%`/charging, and WiFi bars
+- ✅ Background Core-0 FreeRTOS HTTPS fetch worker (`10 KB` stack) so Core-1 touch polling stays 100% responsive (`~20 ms` ticks) even during slow or timing-out API calls
 - ✅ Auto-cycling pages (30s per page) & 60s per-stop cache refresh at 80 MHz CPU with WiFi modem sleep
 - ✅ Automatic USB vs. battery power management (`GPIO5` ADC detection): continuous live mode on USB, ESP32-S3 Light Sleep + `GPIO48` touch wake on battery, overnight `01:00–06:00` BM8563 RTC power-off, and `3.40 V` low-battery cutoff
-- ✅ Gentle partial refreshes (`epd_fast`) with periodic full refreshes (`epd_quality` every 15 min / 20 partials)
+- ✅ Fast partial refreshes (`epd_fastest`, ~0.85–0.97s) with periodic full refreshes (`epd_quality` every 15 min / 20 partials)
 - ✅ Direct GT911 touchscreen poller (top-rail mode toggle + left/middle/right body zones)
 - ✅ Portuguese language interface with UTF-8 support
 
@@ -83,6 +84,7 @@ bus-display/
 │   ├── display_ui.{h,cpp}         # Offscreen PSRAM M5Canvas renderer & EPD refresh scheduler
 │   ├── text_utils.{h,cpp}         # UTF-8 truncation & Porto DST time formatting
 │   ├── runtime_utils.h            # RSSI bars, retry backoff, wrap-safe timers
+│   ├── fetch_coordinator.h        # Core-0/Core-1 fetch request coalescing, cancellation, and sleep parking state machine
 │   ├── power_policy.h             # USB/battery classification, quiet hours, sleep scheduling, low-battery debounce
 │   ├── credentials.h              # Your WiFi credentials (gitignored)
 │   └── credentials.h.example      # Credentials template
@@ -104,16 +106,16 @@ The display automatically cycles through pages every 30 seconds, showing up to 5
 
 ### Touchscreen Controls
 - **Tap Top Rail Switch (`Por linha` / `Ordem`)** → Toggle Grouped ↔ Chronological view instantly from cache (no network fetch)
-- **Tap Left Third (body)** → Previous page (instant from cache + `epd_fast`)
+- **Tap Left Third (body)** → Previous page (instant from cache + `epd_fastest`)
 - **Tap Middle Third (body)** → Force full refresh + fetch new data (`epd_quality`, clears ghosting)
-- **Tap Right Third (body)** → Next page (instant from cache + `epd_fast`)
+- **Tap Right Third (body)** → Next page (instant from cache + `epd_fastest`)
 
 Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 30 seconds.
 
 ### Refresh Modes
 - **Dirty-Checking:** Skips e-ink updates completely when the rendered page state hash hasn't changed.
-- **Fast Partial Refresh (`epd_fast`):** Updates only changed pixels with zero full-screen flash for page cycling and view toggles.
-- **Full Refresh (`epd_quality`):** High-quality refresh on boot, every 20 partial refreshes / 15 minutes, or on middle-tap to clear accumulated ghosting.
+- **Fastest Partial Refresh (`epd_fastest`):** Updates only changed pixels with zero full-screen flash (~0.85–0.97 s total on PaperS3) for page cycling, arrival updates, and view toggles.
+- **Full Refresh (`epd_quality`):** 16-level grayscale refresh (~2.7 s) on boot, every 20 partial refreshes / 15 minutes, or on middle-tap to clear accumulated ghosting.
 
 ### Power Management (USB vs. Battery)
 - **80 MHz CPU + WiFi Modem Sleep:** Runs at 80 MHz with `WIFI_PS_MIN_MODEM` in both USB and battery modes.

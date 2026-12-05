@@ -64,6 +64,11 @@ jobs:
           /tmp/test_power_policy
 
           g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            tests/test_fetch_coordinator.cpp \
+            -o /tmp/test_fetch_coordinator
+          /tmp/test_fetch_coordinator
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
             tests/test_stop_cache.cpp \
             -o /tmp/test_stop_cache
           /tmp/test_stop_cache

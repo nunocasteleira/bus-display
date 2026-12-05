@@ -172,6 +172,8 @@ bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
 
   Serial.printf("Fetching: %s\n", url);
 
+  uint32_t fetchStartMs = millis();
+  bool usedReusedConn = false;
   int httpCode = 0;
   for (int attempt = 0; attempt < 2; ++attempt) {
     bool wasReused = hasActiveConn_;
@@ -186,6 +188,7 @@ bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
 
     httpCode = http_.GET();
     if (httpCode == HTTP_CODE_OK) {
+      usedReusedConn = wasReused;
       break;
     }
 
@@ -238,7 +241,12 @@ bool StcpClient::fetchStop(const char* stopCode, StopSchedule& out) {
     return false;
   }
 
-  Serial.printf("Found %d arrivals for %s\n", out.arrivalCount, out.stopName);
+  Serial.printf("Fetched %s (%s) in %lu ms (%s, %d arrivals)\n",
+                stopCode,
+                out.stopName,
+                static_cast<unsigned long>(millis() - fetchStartMs),
+                usedReusedConn ? "reused" : "fresh",
+                out.arrivalCount);
   for (int i = 0; i < out.arrivalCount; ++i) {
     const BusArrival& bus = out.arrivals[i];
     Serial.printf("  %s -> %s in %d min (%s)\n",

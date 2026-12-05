@@ -243,16 +243,16 @@ void setup() {
 ## Display Refresh & Fonts
 
 ### Display Refresh Technology
-The project uses two M5GFX e-ink refresh modes:
+Benchmarked on the physical PaperS3 ED047TC1 panel at 80 MHz (`960×540` PSRAM `M5Canvas` → `Panel_EPD`):
+- **`epd_fastest`** (routine partial refresh): ~969 ms page switch / ~847 ms small tick (`418–539 ms` panel scan). Zero full-screen flash, minimal ghosting, crisp B&W Bayer dithering.
+- **`epd_fast`**: ~1145 ms page switch / ~981 ms small tick (`553–716 ms` panel scan).
+- **`epd_text`**: ~2739 ms page switch / ~2240 ms small tick (runs erase pass + 12-frame grayscale LUT; nearly as slow as `epd_quality`).
+- **`epd_quality`** (full refresh): ~2716 ms (`2312 ms` panel scan). Triggered on boot, every 20 partials / 15 minutes, or middle-third tap to clear ghosting.
 
-**Partial Refresh (`epd_text` mode):**
-- Used for normal page cycling and touch navigation
-- Fast refresh speed (~1–2 seconds), optimized for text clarity
-- Accumulates slight ghosting over time
-
-**Full Refresh (`epd_quality` mode):**
-- Triggered automatically every 5 minutes or manually via middle-third tap
-- High-quality full black/white flash (~3–4 seconds) that clears ghosting
+### Concurrency & Sleep Findings (Verified on Device)
+- **Core-0 FreeRTOS Fetch Worker (`stcp_fetch`):** Runs HTTPS/TLS + Wi-Fi resume on Core 0 (`10,240 B` stack; measured peak `4,276 B`, `5,964 B` headroom; `110.9 KB` min free internal heap during TLS handshake, `6.56 MB` free PSRAM) while Core 1 polls GT911 touch continuously (`maxTick = 21 ms` during active HTTPS).
+- **Keep-Alive Reuse:** Fresh TLS fetch ~972 ms → reused keep-alive ~96–174 ms (5.6–10× faster).
+- **EPD Wait Before Light Sleep:** Always call `M5.Display.waitDisplay()` before `esp_light_sleep_start()` so M5GFX's async Core-0 `"epd"` task completes its scan (`418–2312 ms`) and turns off the EPD high-voltage rail (`bus->powerControl(false)`).
 
 ### Font Support
 - **Font Family:** `lgfxJapanGothic` (UTF-8/Unicode support)
