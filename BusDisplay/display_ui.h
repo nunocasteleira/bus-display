@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "config.h"
+#include "maintenance_portal.h"
 #include "stop_cache.h"
 #include "ui_layout.h"
 
@@ -30,6 +31,9 @@ class DisplayUI {
   void showBootStatus(const char* msg, int y);
   void showNightStandbyScreen(int wakeHour, int wakeMinute, int batteryPercent);
   void showLowBatteryScreen(int batteryPercent, int batteryMilliVolts);
+  void showMaintenanceScreen(
+      const MaintenanceStatus& status, int batteryPercent, bool externalPower);
+  void showMaintenanceStatusScreen(const char* title, const char* detail, bool isError);
 
   // Returns true if the e-ink panel was updated, false if skipped by dirty-check.
   bool renderPage(const DisplayRenderState& state, bool forceFullRefresh, uint32_t nowMs);

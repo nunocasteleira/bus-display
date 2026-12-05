@@ -61,4 +61,16 @@ constexpr int QUIET_HOURS_END_HOUR = 6;                 // 06:00 BM8563 RTC alar
 constexpr int QUIET_HOURS_END_MINUTE = 0;
 constexpr uint32_t QUIET_HOURS_WAKE_GRACE_MS = 300000;  // 5m active window if manually woken during quiet hours
 
+// Runtime configuration, microSD import, and On-Demand Maintenance / OTA mode
+constexpr int SD_CS_PIN = 47;
+constexpr int SD_SCK_PIN = 39;
+constexpr int SD_MOSI_PIN = 38;
+constexpr int SD_MISO_PIN = 40;
+constexpr const char* SD_CONFIG_PATH = "/config.json";
+
+constexpr uint32_t MAINTENANCE_LONG_PRESS_MS = 3000;    // 3s hold on middle zone enters Maintenance Mode
+constexpr uint32_t MAINTENANCE_TIMEOUT_MS = 300000;     // 5m inactivity auto-exits Maintenance Mode
+constexpr const char* MAINTENANCE_AP_SSID = "BusDisplay-Setup";
+constexpr const char* MAINTENANCE_MDNS_HOST = "busdisplay";
+
 #endif  // CONFIG_H

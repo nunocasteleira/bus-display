@@ -253,6 +253,7 @@ Benchmarked on the physical PaperS3 ED047TC1 panel at 80 MHz (`960×540` PSRAM `
 - **Core-0 FreeRTOS Fetch Worker (`stcp_fetch`):** Runs HTTPS/TLS + Wi-Fi resume on Core 0 (`10,240 B` stack; measured peak `4,276 B`, `5,964 B` headroom; `110.9 KB` min free internal heap during TLS handshake, `6.56 MB` free PSRAM) while Core 1 polls GT911 touch continuously (`maxTick = 21 ms` during active HTTPS).
 - **Keep-Alive Reuse:** Fresh TLS fetch ~972 ms → reused keep-alive ~96–174 ms (5.6–10× faster).
 - **EPD Wait Before Light Sleep:** Always call `M5.Display.waitDisplay()` before `esp_light_sleep_start()` so M5GFX's async Core-0 `"epd"` task completes its scan (`418–2312 ms`) and turns off the EPD high-voltage rail (`bus->powerControl(false)`).
+- **Runtime Config & On-Demand OTA (Verified on Device):** Default PaperS3 partition table (`app3M_fat9M_16MB`) provides dual 3 MB OTA slots (`app0`/`app1`) + 20 KB NVS (`Preferences`). Live Wi-Fi OTA uploaded `2,429,248 B` (77% of 3 MB slot) in `22.8 s`, automatically rebooted from `app0` → `app1`, and preserved 3-page NVS config across OTA (`194.9 KB` free heap at boot, `122.4 KB` free while `WebServer` + mDNS active). Maintenance Mode parks Core 0, temporarily boosts CPU to 160 MHz + `WIFI_PS_NONE`, displays a scannable QR code (`M5GFX::qrcode`), and auto-exits after 5 min of inactivity or tap.
 
 ### Font Support
 - **Font Family:** `lgfxJapanGothic` (UTF-8/Unicode support)

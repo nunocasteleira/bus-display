@@ -84,6 +84,17 @@ jobs:
             -o /tmp/test_stcp_parser
           /tmp/test_stcp_parser
 
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            -isystem "$HOME/Arduino/libraries/ArduinoJson/src" \
+            BusDisplay/text_utils.cpp BusDisplay/runtime_config.cpp tests/test_runtime_config.cpp \
+            -o /tmp/test_runtime_config
+          /tmp/test_runtime_config
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            BusDisplay/text_utils.cpp tests/test_touch_gesture.cpp \
+            -o /tmp/test_touch_gesture
+          /tmp/test_touch_gesture
+
       - name: Create dummy credentials for CI
         run: cp BusDisplay/credentials.h.example BusDisplay/credentials.h
 

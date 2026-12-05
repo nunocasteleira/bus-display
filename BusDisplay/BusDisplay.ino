@@ -1,5 +1,7 @@
 #include <M5Unified.h>
 #include <WiFi.h>
+#include <algorithm>
+#include <cstring>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_wifi.h>
@@ -12,13 +14,17 @@
 #include <time.h>
 
 #include "config.h"
+#include "config_store.h"
 #include "credentials.h"
 #include "display_ui.h"
 #include "fetch_coordinator.h"
+#include "maintenance_portal.h"
 #include "power_policy.h"
+#include "runtime_config.h"
 #include "runtime_utils.h"
 #include "stcp_client.h"
 #include "stop_cache.h"
+#include "touch_gesture.h"
 #include "ui_layout.h"
 
 namespace {
@@ -86,12 +92,14 @@ class Gt911TouchPoller {
     } else if (isPressed_) {
       // Preserve the held-contact latch so keeping a finger down does not
       // repeatedly re-fire actions; if release was lost during blocking work,
-      // the 120ms idle timeout in pollPress() clears isPressed_ safely.
+      // the 120ms idle timeout in pollContact() clears isPressed_ safely.
       lastContactMs_ = nowMs;
     }
   }
 
-  bool pollPress(int& outX, int& outY, uint32_t nowMs) {
+  // Returns true while a finger is currently in contact with the screen,
+  // outputting the latest screen-rotated coordinates.
+  bool pollContact(int& outX, int& outY, uint32_t nowMs) {
     if (!enabled_) {
       return false;
     }
@@ -99,7 +107,9 @@ class Gt911TouchPoller {
     static constexpr uint8_t kStatusReg[2] = {0x81, 0x4E};
     uint8_t status = 0;
     if (!lgfx::i2c::transactionWriteRead(port_, addr_, kStatusReg, 2, &status, 1, freq_).has_value()) {
-      return false;
+      outX = lastX_;
+      outY = lastY_;
+      return isPressed_;
     }
 
     if ((status & 0x80) == 0) {
@@ -107,11 +117,12 @@ class Gt911TouchPoller {
       if (isPressed_ && isIntervalElapsed(nowMs, lastContactMs_, 120)) {
         isPressed_ = false;
       }
-      return false;
+      outX = lastX_;
+      outY = lastY_;
+      return isPressed_;
     }
 
     uint8_t points = status & 0x0F;
-    bool fired = false;
     if (points > 0) {
       static constexpr uint8_t kPointReg[2] = {0x81, 0x4F};
       uint8_t raw[8] = {};
@@ -119,28 +130,26 @@ class Gt911TouchPoller {
                     .has_value();
       clearStatus();
       if (ok) {
-        lastContactMs_ = nowMs;
-        if (!isPressed_ && (!hasFired_ || isIntervalElapsed(nowMs, lastFireMs_, 250))) {
-          m5gfx::touch_point_t tp = {};
-          tp.id = raw[0];
-          tp.x = static_cast<int16_t>(raw[1] | (static_cast<uint16_t>(raw[2]) << 8));
-          tp.y = static_cast<int16_t>(raw[3] | (static_cast<uint16_t>(raw[4]) << 8));
-          tp.size = static_cast<uint16_t>(raw[5] | (static_cast<uint16_t>(raw[6]) << 8));
-          M5.Display.convertRawXY(&tp, 1);
+        m5gfx::touch_point_t tp = {};
+        tp.id = raw[0];
+        tp.x = static_cast<int16_t>(raw[1] | (static_cast<uint16_t>(raw[2]) << 8));
+        tp.y = static_cast<int16_t>(raw[3] | (static_cast<uint16_t>(raw[4]) << 8));
+        tp.size = static_cast<uint16_t>(raw[5] | (static_cast<uint16_t>(raw[6]) << 8));
+        M5.Display.convertRawXY(&tp, 1);
 
-          outX = tp.x;
-          outY = tp.y;
-          isPressed_ = true;
-          hasFired_ = true;
-          lastFireMs_ = nowMs;
-          fired = true;
-        }
+        lastX_ = tp.x;
+        lastY_ = tp.y;
+        lastContactMs_ = nowMs;
+        isPressed_ = true;
       }
     } else {
       clearStatus();
       isPressed_ = false;
     }
-    return fired;
+
+    outX = lastX_;
+    outY = lastY_;
+    return isPressed_;
   }
 
  private:
@@ -154,20 +163,23 @@ class Gt911TouchPoller {
   int addr_ = 0x14;
   uint32_t freq_ = 400000;
   bool isPressed_ = false;
-  bool hasFired_ = false;
+  int lastX_ = 0;
+  int lastY_ = 0;
   uint32_t lastContactMs_ = 0;
-  uint32_t lastFireMs_ = 0;
 };
 
 StcpClient stcpClient;
 DisplayUI displayUI;
 Gt911TouchPoller touchPoller;
+ui::TouchGestureTracker touchGesture;
+MaintenancePortal maintenancePortal;
 
 // Shared state guarded by fetchMutex (held only for microsecond copies/flags).
 SemaphoreHandle_t fetchMutex = nullptr;
 TaskHandle_t fetchTaskHandle = nullptr;
 fetch::FetchCoordinator fetchCoord;
-PageData pages[NUM_PAGES] = {};
+cfg::RuntimeConfig activeConfig = {};
+PageData pages[cfg::MAX_PAGES] = {};
 bool wifiSuspendedForSleep = false;
 bool resetClientRequested = false;
 
@@ -176,9 +188,13 @@ PageData renderSnapshot = {};
 StopSchedule workerLeftSched = {};
 StopSchedule workerRightSched = {};
 
-// Core-1-only UI and power state.
+// Core-1-only UI, maintenance, and power state.
 int currentPageIndex = 0;
 ui::ViewMode currentViewMode = ui::ViewMode::Grouped;
+bool maintenanceStopsChanged = false;
+bool maintenanceWaitingForFingerLift = false;
+char serialCmdBuf[20] = {};
+size_t serialCmdLen = 0;
 
 uint32_t lastUpdateMs = 0;
 uint32_t lastCycleMs = 0;
@@ -196,6 +212,11 @@ power::PowerSource currentPowerSource = power::PowerSource::Usb;
 power::ActivityGraceTimer touchAwakeGrace;
 power::ActivityGraceTimer quietWakeGrace;
 power::LowBatteryMonitor lowBatteryMonitor;
+
+void syncTouchAfterBusy() {
+  touchPoller.drainAfterBusy(millis());
+  touchGesture.resetAfterBusy(touchPoller.isTouchActive());
+}
 
 bool isWifiSuspended() {
   ScopedMutexLock lock(fetchMutex);
@@ -227,12 +248,28 @@ unsigned int getConsecutiveFailures() {
   return fetchCoord.consecutiveFailures();
 }
 
+uint32_t activeUpdateIntervalMs() {
+  return activeConfig.updateIntervalMs();
+}
+
+uint32_t activeCycleIntervalMs() {
+  return activeConfig.cycleIntervalMs();
+}
+
+uint32_t activeMaxRetryIntervalMs() {
+  return std::max(activeConfig.updateIntervalMs(), MAX_RETRY_INTERVAL_MS);
+}
+
 bool pageNeedsFetchLocked(int pageIndex, bool forceFetch, uint32_t nowMs) {
   ScopedMutexLock lock(fetchMutex);
+  if (pageIndex < 0 || pageIndex >= activeConfig.numPages) {
+    return false;
+  }
   const PageData& page = pages[pageIndex];
+  uint32_t ttlMs = activeConfig.updateIntervalMs();
   return forceFetch ||
-         isStopStale(page.left, nowMs, UPDATE_INTERVAL_MS) ||
-         isStopStale(page.right, nowMs, UPDATE_INTERVAL_MS);
+         isStopStale(page.left, nowMs, ttlMs) ||
+         isStopStale(page.right, nowMs, ttlMs);
 }
 
 void submitFetchJob(const fetch::FetchRequest& req) {
@@ -252,7 +289,7 @@ void cancelAutoCycleSwitch() {
 }
 
 // Parks the Core-0 fetch worker so Core 1 can safely tear down sockets/Wi-Fi
-// before Light Sleep, overnight standby, or low-battery power-off.
+// before Light Sleep, Maintenance Mode, overnight standby, or low-battery power-off.
 bool parkFetchWorker(uint32_t timeoutMs) {
   {
     ScopedMutexLock lock(fetchMutex);
@@ -413,15 +450,20 @@ bool ensureWifiConnectedOnWorker(
 
 // Synchronous helper used only once in setup() before the Core-0 worker starts.
 bool fetchPageBlockingAtBoot(int pageIndex) {
+  if (pageIndex < 0 || pageIndex >= activeConfig.numPages) {
+    return false;
+  }
   PageData& page = pages[pageIndex];
-  bool leftOk = stcpClient.fetchStop(STOP_PAIRS[pageIndex].leftStop, page.left.schedule);
+  const cfg::StopPairConfig& pair = activeConfig.stopPairs[pageIndex];
+
+  bool leftOk = stcpClient.fetchStop(pair.leftStop, page.left.schedule);
   if (leftOk) {
     recordStopSuccess(page.left, millis());
   } else {
     recordStopFailure(page.left);
   }
 
-  bool rightOk = stcpClient.fetchStop(STOP_PAIRS[pageIndex].rightStop, page.right.schedule);
+  bool rightOk = stcpClient.fetchStop(pair.rightStop, page.right.schedule);
   if (rightOk) {
     recordStopSuccess(page.right, millis());
   } else {
@@ -439,6 +481,10 @@ void fetchWorkerTask(void*) {
       bool needLeft = false;
       bool needRight = false;
       bool doReset = false;
+      bool validPage = false;
+      int totalPages = 0;
+      char leftStopCode[cfg::STOP_CODE_MAX_LEN] = {};
+      char rightStopCode[cfg::STOP_CODE_MAX_LEN] = {};
       uint32_t startMs = millis();
 
       {
@@ -446,9 +492,18 @@ void fetchWorkerTask(void*) {
         if (!fetchCoord.claimNextJob(job)) {
           break;
         }
-        const PageData& page = pages[job.pageIndex];
-        needLeft = job.forceFetch || isStopStale(page.left, startMs, UPDATE_INTERVAL_MS);
-        needRight = job.forceFetch || isStopStale(page.right, startMs, UPDATE_INTERVAL_MS);
+        totalPages = activeConfig.numPages;
+        if (job.pageIndex >= 0 && job.pageIndex < totalPages) {
+          validPage = true;
+          const PageData& page = pages[job.pageIndex];
+          uint32_t ttlMs = activeConfig.updateIntervalMs();
+          needLeft = job.forceFetch || isStopStale(page.left, startMs, ttlMs);
+          needRight = job.forceFetch || isStopStale(page.right, startMs, ttlMs);
+          std::memcpy(leftStopCode, activeConfig.stopPairs[job.pageIndex].leftStop,
+                      sizeof(leftStopCode));
+          std::memcpy(rightStopCode, activeConfig.stopPairs[job.pageIndex].rightStop,
+                      sizeof(rightStopCode));
+        }
         doReset = resetClientRequested;
         resetClientRequested = false;
       }
@@ -457,7 +512,7 @@ void fetchWorkerTask(void*) {
         stcpClient.resetConnection();
       }
 
-      if (!needLeft && !needRight) {
+      if (!validPage || (!needLeft && !needRight)) {
         uint32_t doneMs = millis();
         ScopedMutexLock lock(fetchMutex);
         fetchCoord.recordJobFinished(
@@ -501,7 +556,7 @@ void fetchWorkerTask(void*) {
       bool leftOk = false;
       bool rightOk = false;
       if (needLeft) {
-        leftOk = stcpClient.fetchStop(STOP_PAIRS[job.pageIndex].leftStop, workerLeftSched);
+        leftOk = stcpClient.fetchStop(leftStopCode, workerLeftSched);
       }
 
       {
@@ -516,7 +571,7 @@ void fetchWorkerTask(void*) {
       }
 
       if (needRight) {
-        rightOk = stcpClient.fetchStop(STOP_PAIRS[job.pageIndex].rightStop, workerRightSched);
+        rightOk = stcpClient.fetchStop(rightStopCode, workerRightSched);
       }
 
       uint32_t doneMs = millis();
@@ -525,21 +580,23 @@ void fetchWorkerTask(void*) {
 
       {
         ScopedMutexLock lock(fetchMutex);
-        PageData& target = pages[job.pageIndex];
-        if (needLeft) {
-          if (leftOk) {
-            target.left.schedule = workerLeftSched;
-            recordStopSuccess(target.left, doneMs);
-          } else {
-            recordStopFailure(target.left);
+        if (job.pageIndex >= 0 && job.pageIndex < activeConfig.numPages) {
+          PageData& target = pages[job.pageIndex];
+          if (needLeft) {
+            if (leftOk) {
+              target.left.schedule = workerLeftSched;
+              recordStopSuccess(target.left, doneMs);
+            } else {
+              recordStopFailure(target.left);
+            }
           }
-        }
-        if (needRight) {
-          if (rightOk) {
-            target.right.schedule = workerRightSched;
-            recordStopSuccess(target.right, doneMs);
-          } else {
-            recordStopFailure(target.right);
+          if (needRight) {
+            if (rightOk) {
+              target.right.schedule = workerRightSched;
+              recordStopSuccess(target.right, doneMs);
+            } else {
+              recordStopFailure(target.right);
+            }
           }
         }
         fetchCoord.recordJobFinished(
@@ -551,7 +608,7 @@ void fetchWorkerTask(void*) {
           "(stackHWM=%u B, heap=%lu B, minHeap=%lu B)\n",
           xPortGetCoreID(),
           job.pageIndex + 1,
-          NUM_PAGES,
+          totalPages,
           outcome == fetch::JobOutcome::Updated ? "updated" : "failed",
           static_cast<unsigned long>(doneMs - startMs),
           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)),
@@ -564,6 +621,9 @@ void fetchWorkerTask(void*) {
 void shutdownForLowBattery(int batteryPercent, int batteryMv) {
   Serial.printf("Low battery cutoff triggered (%d mV, %d%%) — powering off\n",
                 batteryMv, batteryPercent);
+  if (maintenancePortal.isActive()) {
+    maintenancePortal.end();
+  }
   // Only touch shared stcpClient / Wi-Fi if Core 0 actually parked cleanly;
   // otherwise skip teardown and proceed directly to hardware power-off so we
   // never race against an active socket on a dying battery.
@@ -585,6 +645,10 @@ void shutdownForLowBattery(int batteryPercent, int batteryMv) {
 }
 
 void renderCurrentPage(bool forceFullRefresh) {
+  if (currentPageIndex < 0 || currentPageIndex >= activeConfig.numPages) {
+    currentPageIndex = 0;
+  }
+
   bool suspended = isWifiSuspended();
   bool busy = isFetchBusy();
   bool wifiConnected = (suspended || busy)
@@ -601,11 +665,12 @@ void renderCurrentPage(bool forceFullRefresh) {
     renderSnapshot = pages[currentPageIndex];
   }
 
+  StopPair pairView = activeConfig.stopPairView(currentPageIndex);
   DisplayRenderState state = {
       currentPageIndex,
-      NUM_PAGES,
+      activeConfig.numPages,
       currentViewMode,
-      &STOP_PAIRS[currentPageIndex],
+      &pairView,
       &renderSnapshot,
       wifiConnected,
       wifiRssi,
@@ -614,10 +679,129 @@ void renderCurrentPage(bool forceFullRefresh) {
   displayUI.renderPage(state, forceFullRefresh, millis());
 }
 
+void onMaintenanceOtaScreen(const char* title, const char* detail, bool isError) {
+  displayUI.showMaintenanceStatusScreen(title, detail, isError);
+}
+
+void enterMaintenanceMode(bool forceSoftAp) {
+  if (maintenancePortal.isActive()) {
+    return;
+  }
+
+  Serial.printf("\n--- Entering Maintenance Mode (forceSoftAp=%d) ---\n", forceSoftAp ? 1 : 0);
+  if (!parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS)) {
+    releaseFetchWorkerPark();
+    Serial.println("WARNING: Could not park Core-0 fetch worker; aborting Maintenance Mode");
+    return;
+  }
+
+  // Free TLS buffers before bringing up WebServer / OTA.
+  stcpClient.resetConnection();
+
+  // Boost CPU temporarily for fast HTTP UI and ~2x faster OTA flash writes.
+  setCpuFrequencyMhz(160);
+
+  if (!forceSoftAp) {
+    if (isWifiSuspended()) {
+      esp_wifi_start();
+      WiFi.setSleep(WIFI_PS_NONE);
+      esp_wifi_connect();
+      setWifiSuspended(false);
+      uint32_t waitStart = millis();
+      while (WiFi.status() != WL_CONNECTED &&
+             !isIntervalElapsed(millis(), waitStart, WIFI_WAKE_CONNECT_TIMEOUT_MS)) {
+        delay(25);
+      }
+    } else if (WiFi.status() == WL_CONNECTED) {
+      WiFi.setSleep(WIFI_PS_NONE);
+    }
+  }
+
+  if (!maintenancePortal.begin(
+          &activeConfig,
+          WIFI_SSID,
+          WIFI_PASSWORD,
+          forceSoftAp,
+          onMaintenanceOtaScreen,
+          millis())) {
+    setCpuFrequencyMhz(CPU_FREQ_MHZ);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    WiFi.begin(activeConfig.wifiSsid, activeConfig.wifiPassword);
+    releaseFetchWorkerPark();
+    renderCurrentPage(true);
+    syncTouchAfterBusy();
+    return;
+  }
+
+  maintenanceStopsChanged = false;
+  int batteryPercent = static_cast<int>(M5.Power.getBatteryLevel());
+  bool externalPower = (currentPowerSource == power::PowerSource::Usb);
+  displayUI.showMaintenanceScreen(maintenancePortal.status(), batteryPercent, externalPower);
+  maintenancePortal.resetInactivityTimer(millis());
+
+  syncTouchAfterBusy();
+  maintenanceWaitingForFingerLift = touchPoller.isTouchActive();
+}
+
+void exitMaintenanceMode() {
+  if (!maintenancePortal.isActive()) {
+    return;
+  }
+
+  bool wasSoftAp = maintenancePortal.isSoftAp();
+  maintenancePortal.end();
+  setCpuFrequencyMhz(CPU_FREQ_MHZ);
+
+  if (wasSoftAp) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    WiFi.begin(activeConfig.wifiSsid, activeConfig.wifiPassword);
+    wifiWasConnected = false;
+    lastKnownWifiConnected = false;
+  } else {
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    bool connected = (WiFi.status() == WL_CONNECTED);
+    wifiWasConnected = connected;
+    lastKnownWifiConnected = connected;
+    lastKnownWifiRssi = connected ? WiFi.RSSI() : 0;
+  }
+
+  if (maintenanceStopsChanged) {
+    {
+      ScopedMutexLock lock(fetchMutex);
+      std::memset(pages, 0, sizeof(pages));
+      fetchCoord.resetConsecutiveFailures();
+    }
+    currentPageIndex = 0;
+    maintenanceStopsChanged = false;
+  } else if (currentPageIndex >= activeConfig.numPages) {
+    currentPageIndex = 0;
+  }
+
+  releaseFetchWorkerPark();
+
+  uint32_t now = millis();
+  lastUpdateMs = now;
+  lastCycleMs = now;
+  lastWifiReconnectMs = now;
+  touchAwakeGrace.restart(now);
+  quietWakeGrace.restart(now);
+
+  Serial.println("--- Exited Maintenance Mode ---");
+  renderCurrentPage(true);
+  if (pageNeedsFetchLocked(currentPageIndex, false, millis())) {
+    submitFetchJob({currentPageIndex, true, false, false, fetch::RequestReason::ForceRefresh});
+  }
+  syncTouchAfterBusy();
+}
+
 void enterOvernightStandby() {
   int batteryPercent = static_cast<int>(M5.Power.getBatteryLevel());
   Serial.printf("Entering overnight standby until %02d:%02d (battery=%d%%)\n",
-                QUIET_HOURS_END_HOUR, QUIET_HOURS_END_MINUTE, batteryPercent);
+                activeConfig.quietHoursEndHour, activeConfig.quietHoursEndMinute, batteryPercent);
 
   if (!parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS)) {
     releaseFetchWorkerPark();
@@ -640,16 +824,17 @@ void enterOvernightStandby() {
   setWifiSuspended(false);
 
   displayUI.showNightStandbyScreen(
-      QUIET_HOURS_END_HOUR, QUIET_HOURS_END_MINUTE, batteryPercent);
+      activeConfig.quietHoursEndHour, activeConfig.quietHoursEndMinute, batteryPercent);
 
-  m5::rtc_time_t wakeTime(QUIET_HOURS_END_HOUR, QUIET_HOURS_END_MINUTE, -1);
+  m5::rtc_time_t wakeTime(
+      activeConfig.quietHoursEndHour, activeConfig.quietHoursEndMinute, -1);
   if (!M5.Power.timerSleep(wakeTime)) {
     Serial.println("WARNING: M5.Power.timerSleep() failed — resuming normal operation");
     M5.Display.wakeup();
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.setSleep(WIFI_PS_MIN_MODEM);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.begin(activeConfig.wifiSsid, activeConfig.wifiPassword);
     releaseFetchWorkerPark();
     renderCurrentPage(true);
     quietWakeGrace.restart(millis());
@@ -690,7 +875,7 @@ void processFetchCompletion(uint32_t now) {
 
   if (done.anyFailed && !done.anyUpdated) {
     uint32_t nextRetry = computeRetryIntervalMs(
-        UPDATE_INTERVAL_MS, failures, MAX_RETRY_INTERVAL_MS);
+        activeUpdateIntervalMs(), failures, activeMaxRetryIntervalMs());
     Serial.printf("Update failed (%u consecutive), next retry in %lu s\n",
                   failures, static_cast<unsigned long>(nextRetry / 1000));
   }
@@ -698,7 +883,7 @@ void processFetchCompletion(uint32_t now) {
   bool switchedPage = false;
   if (done.switchPageOnComplete &&
       done.switchTargetPage >= 0 &&
-      done.switchTargetPage < NUM_PAGES) {
+      done.switchTargetPage < activeConfig.numPages) {
     currentPageIndex = done.switchTargetPage;
     lastCycleMs = now;
     switchedPage = true;
@@ -709,7 +894,7 @@ void processFetchCompletion(uint32_t now) {
 
   if (switchedPage || done.forceFullRefresh || currentPageTouched || wifiLost) {
     renderCurrentPage(done.forceFullRefresh);
-    touchPoller.drainAfterBusy(millis());
+    syncTouchAfterBusy();
   }
 }
 
@@ -726,17 +911,16 @@ void navigateManualPage(int targetPage) {
   }
 }
 
-void handleTouch(int touchX, int touchY) {
+void handleGestureAction(ui::GestureAction action, int touchX, int touchY) {
   uint32_t now = millis();
   touchAwakeGrace.restart(now);
   quietWakeGrace.restart(now);
 
-  ui::TouchAction action = ui::classifyTouchAction(touchX, touchY, M5.Display.width());
-  Serial.printf("Touch pressed: x=%d y=%d -> action=%d\n",
+  Serial.printf("Touch gesture: x=%d y=%d -> action=%d\n",
                 touchX, touchY, static_cast<int>(action));
 
   switch (action) {
-    case ui::TouchAction::ToggleViewMode: {
+    case ui::GestureAction::ToggleViewMode: {
       cancelAutoCycleSwitch();
       currentViewMode = ui::toggleViewMode(currentViewMode);
       Serial.printf("\n--- Touch: View mode -> %s (x=%d, y=%d) ---\n",
@@ -744,36 +928,48 @@ void handleTouch(int touchX, int touchY) {
                     touchX, touchY);
       renderCurrentPage(false);
       lastCycleMs = millis();
+      syncTouchAfterBusy();
       break;
     }
 
-    case ui::TouchAction::PrevPage: {
-      int target = prevPageIndex(currentPageIndex, NUM_PAGES);
-      Serial.printf("\n--- Touch: Previous page -> %d/%d ---\n", target + 1, NUM_PAGES);
+    case ui::GestureAction::PrevPage: {
+      int target = prevPageIndex(currentPageIndex, activeConfig.numPages);
+      Serial.printf("\n--- Touch: Previous page -> %d/%d ---\n",
+                    target + 1, activeConfig.numPages);
       navigateManualPage(target);
+      syncTouchAfterBusy();
       break;
     }
 
-    case ui::TouchAction::ForceRefresh: {
+    case ui::GestureAction::ForceRefresh: {
       cancelAutoCycleSwitch();
-      Serial.printf("\n--- Touch: Full refresh page %d/%d ---\n", currentPageIndex + 1, NUM_PAGES);
+      Serial.printf("\n--- Touch: Full refresh page %d/%d ---\n",
+                    currentPageIndex + 1, activeConfig.numPages);
       {
         ScopedMutexLock lock(fetchMutex);
         fetchCoord.resetConsecutiveFailures();
       }
       submitFetchJob({currentPageIndex, true, true, false, fetch::RequestReason::ForceRefresh});
       lastCycleMs = millis();
+      syncTouchAfterBusy();
       break;
     }
 
-    case ui::TouchAction::NextPage: {
-      int target = nextPageIndex(currentPageIndex, NUM_PAGES);
-      Serial.printf("\n--- Touch: Next page -> %d/%d ---\n", target + 1, NUM_PAGES);
+    case ui::GestureAction::NextPage: {
+      int target = nextPageIndex(currentPageIndex, activeConfig.numPages);
+      Serial.printf("\n--- Touch: Next page -> %d/%d ---\n",
+                    target + 1, activeConfig.numPages);
       navigateManualPage(target);
+      syncTouchAfterBusy();
       break;
     }
 
-    case ui::TouchAction::None:
+    case ui::GestureAction::EnterMaintenance: {
+      enterMaintenanceMode(false);
+      break;
+    }
+
+    case ui::GestureAction::None:
       break;
   }
 }
@@ -807,14 +1003,16 @@ void checkPowerAndBattery(uint32_t nowMs) {
     Serial.printf("Power source changed -> %s (GPIO5=%dmV chg=%d)\n",
                   currentPowerSource == power::PowerSource::Usb ? "USB" : "Battery",
                   usbMv, charging ? 1 : 0);
-    if (currentPowerSource == power::PowerSource::Usb && isWifiSuspended() && !isFetchBusy()) {
-      // Non-blocking Wi-Fi resume; loop()'s reconnect handler picks up association.
-      esp_wifi_start();
-      WiFi.setSleep(WIFI_PS_MIN_MODEM);
-      esp_wifi_connect();
-      setWifiSuspended(false);
+    if (!maintenancePortal.isActive()) {
+      if (currentPowerSource == power::PowerSource::Usb && isWifiSuspended() && !isFetchBusy()) {
+        // Non-blocking Wi-Fi resume; loop()'s reconnect handler picks up association.
+        esp_wifi_start();
+        WiFi.setSleep(WIFI_PS_MIN_MODEM);
+        esp_wifi_connect();
+        setWifiSuspended(false);
+      }
+      renderCurrentPage(false);
     }
-    renderCurrentPage(false);
   }
 
   int batteryMv = static_cast<int>(M5.Power.getBatteryVoltage());
@@ -823,6 +1021,32 @@ void checkPowerAndBattery(uint32_t nowMs) {
     shutdownForLowBattery(static_cast<int>(M5.Power.getBatteryLevel()), batteryMv);
   }
   lastPowerCheckMs = nowMs;
+}
+
+void pollSerialCommands() {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      if (serialCmdLen > 0) {
+        serialCmdBuf[serialCmdLen] = '\0';
+        if (std::strcmp(serialCmdBuf, "MAINT") == 0 && !maintenancePortal.isActive()) {
+          enterMaintenanceMode(false);
+        } else if (std::strcmp(serialCmdBuf, "MAINT_AP") == 0 && !maintenancePortal.isActive()) {
+          enterMaintenanceMode(true);
+        } else if (std::strcmp(serialCmdBuf, "EXIT") == 0 &&
+                   maintenancePortal.isActive() &&
+                   !maintenancePortal.isOtaInProgress() &&
+                   !maintenancePortal.isRebootPending()) {
+          exitMaintenanceMode();
+        }
+        serialCmdLen = 0;
+      }
+    } else if (serialCmdLen + 1 < sizeof(serialCmdBuf)) {
+      serialCmdBuf[serialCmdLen++] = c;
+    } else {
+      serialCmdLen = 0;
+    }
+  }
 }
 
 void runBatteryLightSleep(uint32_t sleepMs) {
@@ -873,7 +1097,7 @@ void runBatteryLightSleep(uint32_t sleepMs) {
   gpio_wakeup_disable(static_cast<gpio_num_t>(TOUCH_INT_PIN));
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
 
-  // Release park before handleTouch() so waking taps can immediately queue fetches.
+  // Release park before handling touch so waking taps can immediately queue fetches.
   releaseFetchWorkerPark();
 
   if (err != ESP_OK) {
@@ -881,20 +1105,25 @@ void runBatteryLightSleep(uint32_t sleepMs) {
   }
 
   if (cause == ESP_SLEEP_WAKEUP_GPIO) {
-    // Capture the waking finger tap immediately while GT911 holds the sample.
+    // Keep the device awake for 5s so both quick taps and 3s middle-zone holds
+    // are captured smoothly by the normal 50Hz polling loop.
+    uint32_t wakeNow = millis();
+    touchAwakeGrace.restart(wakeNow);
+    quietWakeGrace.restart(wakeNow);
+
     int touchX = 0;
     int touchY = 0;
-    bool gotTouch = false;
     for (int attempt = 0; attempt < 8; ++attempt) {
-      if (touchPoller.pollPress(touchX, touchY, millis())) {
-        gotTouch = true;
+      uint32_t sampleMs = millis();
+      if (touchPoller.pollContact(touchX, touchY, sampleMs)) {
+        ui::GestureAction action = touchGesture.update(
+            true, touchX, touchY, sampleMs, M5.Display.width(), MAINTENANCE_LONG_PRESS_MS);
+        if (action != ui::GestureAction::None) {
+          handleGestureAction(action, touchX, touchY);
+        }
         break;
       }
       delay(10);
-    }
-    if (gotTouch) {
-      handleTouch(touchX, touchY);
-      touchPoller.drainAfterBusy(millis());
     }
   }
 }
@@ -948,9 +1177,12 @@ void setup() {
     }
   }
 
+  // Load layered runtime config: NVS -> optional SD /config.json import -> compile-time defaults.
+  ConfigSource cfgSource = loadRuntimeConfig(activeConfig, WIFI_SSID, WIFI_PASSWORD);
+
   Serial.printf(
       "Init: board=%d, cpu=%luMHz, touch=%d, display=%dx%d rot=%d, power=%s (GPIO5=%dmV chg=%d), "
-      "battery=%ld%% (%dmV), rtc=%d, heap=%luB, psram=%luB\n",
+      "battery=%ld%% (%dmV), rtc=%d, cfgSource=%d, pages=%d, heap=%luB, psram=%luB\n",
       static_cast<int>(M5.getBoard()),
       static_cast<unsigned long>(getCpuFrequencyMhz()),
       touchPoller.isEnabled() ? 1 : 0,
@@ -963,6 +1195,8 @@ void setup() {
       static_cast<long>(M5.Power.getBatteryLevel()),
       static_cast<int>(M5.Power.getBatteryVoltage()),
       M5.Rtc.isEnabled() ? 1 : 0,
+      static_cast<int>(cfgSource),
+      activeConfig.numPages,
       static_cast<unsigned long>(ESP.getFreeHeap()),
       static_cast<unsigned long>(ESP.getFreePsram()));
 
@@ -972,7 +1206,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(WIFI_PS_MIN_MODEM);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(activeConfig.wifiSsid, activeConfig.wifiPassword);
 
   int attempts = 0;
   while (WiFi.status() != WL_CONNECTED && attempts < 40) {
@@ -980,12 +1214,13 @@ void setup() {
     attempts++;
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
+  bool bootWifiOk = (WiFi.status() == WL_CONNECTED);
+  if (bootWifiOk) {
     wifiWasConnected = true;
     lastKnownWifiConnected = true;
     lastKnownWifiRssi = WiFi.RSSI();
     configureNtpIfNeeded();
-    Serial.println("WiFi connected!");
+    Serial.printf("WiFi connected! IP=%s\n", WiFi.localIP().toString().c_str());
     displayUI.showBootStatus("WiFi ligado!", 162);
     delay(400);
 
@@ -1005,10 +1240,9 @@ void setup() {
   } else {
     wifiWasConnected = false;
     lastKnownWifiConnected = false;
-    Serial.println("WiFi connection failed at startup, will retry in background");
-    displayUI.showBootStatus("Sem WiFi - a tentar novamente...", 162);
-    delay(600);
-    renderCurrentPage(true);
+    Serial.println("WiFi connection failed at startup — launching fallback Setup AP");
+    displayUI.showBootStatus("Sem WiFi - a iniciar modo de configuração...", 162);
+    delay(400);
   }
 
   // Launch background HTTPS/TLS worker pinned to Core 0 (Wi-Fi/LwIP core) so
@@ -1035,12 +1269,66 @@ void setup() {
   lastPowerCheckMs = now;
   quietWakeGrace.restart(now);
   displayUI.resetFullRefreshTimer(now);
+
+  // If Wi-Fi could not connect at boot, open the SoftAP Setup portal so the user
+  // can update Wi-Fi credentials from a phone without USB. Auto-exits after 5 min
+  // (or on tap) back to normal background Wi-Fi retries so a router hiccup won't drain battery.
+  if (!bootWifiOk) {
+    enterMaintenanceMode(true);
+  }
 }
 
 void loop() {
   M5.update();
+  pollSerialCommands();
 
   uint32_t now = millis();
+
+  if (maintenancePortal.isActive()) {
+    bool portalBusy = maintenancePortal.isOtaInProgress() || maintenancePortal.isRebootPending();
+    if (!portalBusy &&
+        isIntervalElapsed(now, lastPowerCheckMs, BATTERY_CHECK_INTERVAL_MS)) {
+      checkPowerAndBattery(now);
+    }
+
+    MaintenanceTelemetry telemetry = {
+        static_cast<int>(M5.Power.getBatteryLevel()),
+        static_cast<int>(M5.Power.getBatteryVoltage()),
+        currentPowerSource == power::PowerSource::Usb};
+    MaintenanceTickResult res = maintenancePortal.tick(telemetry, now);
+    if (res.stopsChanged) {
+      maintenanceStopsChanged = true;
+    }
+    if (res.shouldReboot) {
+      Serial.println("Maintenance: rebooting now...");
+      M5.Display.waitDisplay();
+      maintenancePortal.end();
+      delay(50);
+      ESP.restart();
+    }
+    if (res.shouldExit) {
+      exitMaintenanceMode();
+      return;
+    }
+
+    if (!portalBusy) {
+      int tx = 0;
+      int ty = 0;
+      bool pressed = touchPoller.pollContact(tx, ty, now);
+      if (maintenanceWaitingForFingerLift) {
+        if (!pressed) {
+          maintenanceWaitingForFingerLift = false;
+        }
+      } else if (pressed) {
+        Serial.println("Maintenance: tap detected — exiting");
+        exitMaintenanceMode();
+        return;
+      }
+    }
+
+    delay(10);
+    return;
+  }
 
   // Drain any completed Core-0 fetch job first so the UI reflects fresh data immediately.
   processFetchCompletion(now);
@@ -1049,7 +1337,7 @@ void loop() {
     checkPowerAndBattery(now);
   }
 
-  // Handle overnight quiet hours on battery (01:00..06:00 Porto time).
+  // Handle overnight quiet hours on battery (configured Porto time window).
   int localHour = -1;
   int localMinute = -1;
   bool timeValid = getCurrentLocalTime(localHour, localMinute);
@@ -1060,10 +1348,10 @@ void loop() {
           localHour,
           localMinute,
           quietGraceActive,
-          QUIET_HOURS_START_HOUR,
-          QUIET_HOURS_START_MINUTE,
-          QUIET_HOURS_END_HOUR,
-          QUIET_HOURS_END_MINUTE)) {
+          activeConfig.quietHoursStartHour,
+          activeConfig.quietHoursStartMinute,
+          activeConfig.quietHoursEndHour,
+          activeConfig.quietHoursEndMinute)) {
     enterOvernightStandby();
     return;
   }
@@ -1120,16 +1408,28 @@ void loop() {
 
   unsigned int failures = getConsecutiveFailures();
   uint32_t retryInterval = computeRetryIntervalMs(
-      UPDATE_INTERVAL_MS, failures, MAX_RETRY_INTERVAL_MS);
+      activeUpdateIntervalMs(), failures, activeMaxRetryIntervalMs());
 
   int touchX = 0;
   int touchY = 0;
-  if (touchPoller.pollPress(touchX, touchY, now)) {
-    handleTouch(touchX, touchY);
-    touchPoller.drainAfterBusy(millis());
-  } else if (NUM_PAGES > 1 && isIntervalElapsed(now, lastCycleMs, CYCLE_INTERVAL_MS)) {
-    int target = nextPageIndex(currentPageIndex, NUM_PAGES);
-    Serial.printf("\n--- Auto-cycle to page %d/%d ---\n", target + 1, NUM_PAGES);
+  bool contactActive = touchPoller.pollContact(touchX, touchY, now);
+  if (contactActive) {
+    touchAwakeGrace.restart(now);
+    quietWakeGrace.restart(now);
+  }
+  ui::GestureAction gesture = touchGesture.update(
+      contactActive, touchX, touchY, now, M5.Display.width(), MAINTENANCE_LONG_PRESS_MS);
+
+  if (gesture != ui::GestureAction::None) {
+    handleGestureAction(gesture, touchX, touchY);
+    if (maintenancePortal.isActive()) {
+      return;
+    }
+  } else if (!contactActive &&
+             activeConfig.numPages > 1 &&
+             isIntervalElapsed(now, lastCycleMs, activeCycleIntervalMs())) {
+    int target = nextPageIndex(currentPageIndex, activeConfig.numPages);
+    Serial.printf("\n--- Auto-cycle to page %d/%d ---\n", target + 1, activeConfig.numPages);
     bool allowFetch = (failures == 0 || isIntervalElapsed(now, lastUpdateMs, retryInterval));
     if (allowFetch && pageNeedsFetchLocked(target, false, now)) {
       // Fetch target in background on Core 0 and flip atomically on completion
@@ -1138,10 +1438,10 @@ void loop() {
     } else {
       currentPageIndex = target;
       renderCurrentPage(false);
-      touchPoller.drainAfterBusy(millis());
+      syncTouchAfterBusy();
     }
     lastCycleMs = now;
-  } else if (!fetchBusy && isIntervalElapsed(now, lastUpdateMs, retryInterval)) {
+  } else if (!contactActive && !fetchBusy && isIntervalElapsed(now, lastUpdateMs, retryInterval)) {
     if (pageNeedsFetchLocked(currentPageIndex, false, now)) {
       Serial.println("\n--- Periodic data refresh (Core 0) ---");
       submitFetchJob({currentPageIndex, false, false, false, fetch::RequestReason::PeriodicRefresh});
@@ -1164,9 +1464,9 @@ void loop() {
         touchActive,
         currentlyBusy,
         now,
-        NUM_PAGES,
+        activeConfig.numPages,
         lastCycleMs,
-        CYCLE_INTERVAL_MS,
+        activeCycleIntervalMs(),
         lastUpdateMs,
         retryInterval,
         wifiRetryNeeded,

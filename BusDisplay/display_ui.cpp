@@ -155,6 +155,180 @@ void DisplayUI::showLowBatteryScreen(int batteryPercent, int batteryMilliVolts) 
   hasRendered_ = false;
 }
 
+void DisplayUI::showMaintenanceScreen(
+    const MaintenanceStatus& status, int batteryPercent, bool externalPower) {
+  LovyanGFX& gfx =
+      canvasReady_ ? static_cast<LovyanGFX&>(canvas_) : static_cast<LovyanGFX&>(M5.Display);
+
+  gfx.fillScreen(theme::COLOR_BG);
+
+  // Header band
+  gfx.setTextDatum(textdatum_t::middle_left);
+  gfx.setFont(&fonts::lgfxJapanGothic_28);
+  gfx.setTextColor(theme::COLOR_INK);
+  gfx.drawString("Modo de Manutenção", 36, 34);
+  gfx.drawString("Modo de Manutenção", 37, 34);
+
+  char metaBuf[96];
+  if (batteryPercent >= 0) {
+    std::snprintf(
+        metaBuf, sizeof(metaBuf), "Partição %s  ·  %s %d%%",
+        status.runningPartition[0] != '\0' ? status.runningPartition : "?",
+        externalPower ? "USB" : "Bat",
+        batteryPercent);
+  } else {
+    std::snprintf(
+        metaBuf, sizeof(metaBuf), "Partição %s  ·  %s",
+        status.runningPartition[0] != '\0' ? status.runningPartition : "?",
+        externalPower ? "USB" : "Bateria");
+  }
+  gfx.setTextDatum(textdatum_t::middle_right);
+  gfx.setFont(&fonts::lgfxJapanGothic_20);
+  gfx.setTextColor(theme::COLOR_MUTED);
+  gfx.drawString(metaBuf, theme::SCREEN_W - 36, 34);
+
+  gfx.drawFastHLine(24, 62, theme::SCREEN_W - 48, theme::COLOR_INK);
+  gfx.drawFastHLine(24, 63, theme::SCREEN_W - 48, theme::COLOR_INK);
+
+  // Left info column
+  constexpr int infoX = 40;
+  gfx.setTextDatum(textdatum_t::top_left);
+
+  if (status.isSoftAp) {
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString("1. Ligue-se à rede Wi-Fi local (AP):", infoX, 88);
+
+    gfx.setFont(&fonts::FreeSansBold18pt7b);
+    gfx.setTextColor(theme::COLOR_INK);
+    gfx.drawString(status.ssid, infoX, 118);
+
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString("Palavra-passe Wi-Fi:", infoX, 174);
+
+    gfx.setFont(&fonts::FreeSansBold18pt7b);
+    gfx.setTextColor(theme::COLOR_INK);
+    gfx.drawString(status.apPassword, infoX, 204);
+
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString("2. Abra no browser:", infoX, 260);
+
+    gfx.setFont(&fonts::FreeSansBold12pt7b);
+    gfx.setTextColor(theme::COLOR_INK);
+    gfx.drawString(status.url, infoX, 290);
+  } else {
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString("Rede Wi-Fi ligada:", infoX, 92);
+
+    gfx.setFont(&fonts::lgfxJapanGothic_24);
+    gfx.setTextColor(theme::COLOR_CHARCOAL);
+    gfx.drawString(status.ssid, infoX, 122);
+
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString("Abra no telemóvel ou computador:", infoX, 176);
+
+    gfx.setFont(&fonts::FreeSansBold18pt7b);
+    gfx.setTextColor(theme::COLOR_INK);
+    gfx.drawString(status.url, infoX, 208);
+
+    if (status.mdnsUrl[0] != '\0') {
+      gfx.setFont(&fonts::FreeSansBold12pt7b);
+      gfx.setTextColor(theme::COLOR_CHARCOAL);
+      gfx.drawString(status.mdnsUrl, infoX, 256);
+    }
+  }
+
+  gfx.drawFastHLine(infoX, 344, 520, theme::COLOR_RULE);
+
+  gfx.setFont(&fonts::lgfxJapanGothic_20);
+  gfx.setTextColor(theme::COLOR_CHARCOAL);
+  gfx.drawString("• Editar paragens STCP, intervalos e Wi-Fi", infoX, 364);
+  gfx.drawString("• Atualizar firmware sem cabo USB (.bin OTA)", infoX, 398);
+
+  // Right column: QR code with 4-module quiet zone for instant phone scan
+  constexpr int qrSize = 296;
+  constexpr int qrX = 612;
+  constexpr int qrY = 92;
+  gfx.drawRect(qrX - 3, qrY - 3, qrSize + 6, qrSize + 6, theme::COLOR_INK);
+  if (status.qrPayload[0] != '\0') {
+    gfx.qrcode(status.qrPayload, qrX, qrY, qrSize, 1, true);
+  }
+
+  gfx.setTextDatum(textdatum_t::middle_center);
+  gfx.setFont(&fonts::lgfxJapanGothic_20);
+  gfx.setTextColor(theme::COLOR_CHARCOAL);
+  gfx.drawString(
+      status.isSoftAp ? "Ler QR para ligar ao Wi-Fi" : "Ler QR para abrir portal",
+      qrX + qrSize / 2,
+      qrY + qrSize + 28);
+
+  // Footer
+  gfx.drawFastHLine(24, 474, theme::SCREEN_W - 48, theme::COLOR_RULE);
+  gfx.setTextDatum(textdatum_t::middle_center);
+  gfx.setFont(&fonts::lgfxJapanGothic_20);
+  gfx.setTextColor(theme::COLOR_MUTED);
+  gfx.drawString(
+      "Toque no ecrã para sair  ·  Saída automática após 5 min de inatividade",
+      theme::SCREEN_W / 2,
+      506);
+
+  M5.Display.setEpdMode(epd_mode_t::epd_quality);
+  if (canvasReady_) {
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+  M5.Display.display();
+  M5.Display.waitDisplay();
+  hasRendered_ = false;
+}
+
+void DisplayUI::showMaintenanceStatusScreen(const char* title, const char* detail, bool isError) {
+  LovyanGFX& gfx =
+      canvasReady_ ? static_cast<LovyanGFX&>(canvas_) : static_cast<LovyanGFX&>(M5.Display);
+  const int cx = theme::SCREEN_W / 2;
+
+  gfx.fillScreen(theme::COLOR_BG);
+
+  // Subtle status badge frame
+  if (isError) {
+    gfx.drawRoundRect(cx - 320, 148, 640, 224, 10, theme::COLOR_INK);
+    gfx.drawRoundRect(cx - 319, 149, 638, 222, 10, theme::COLOR_INK);
+  } else {
+    gfx.drawRoundRect(cx - 320, 148, 640, 224, 10, theme::COLOR_RULE);
+  }
+
+  gfx.setFont(&fonts::lgfxJapanGothic_28);
+  gfx.setTextColor(theme::COLOR_INK);
+  drawBoldCentered(gfx, title != nullptr ? title : "Modo de Manutenção", cx, 218);
+
+  gfx.fillRect(cx - 160, 256, 320, 2, theme::COLOR_RULE);
+
+  if (detail != nullptr && detail[0] != '\0') {
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_CHARCOAL);
+    gfx.setTextDatum(textdatum_t::middle_center);
+    gfx.drawString(detail, cx, 304);
+  }
+
+  if (isError) {
+    gfx.setFont(&fonts::lgfxJapanGothic_20);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.setTextDatum(textdatum_t::middle_center);
+    gfx.drawString("Pode tentar novamente no browser ou tocar para sair", cx, 428);
+  }
+
+  // Use epd_fastest (async scan) so OTA TCP upload is never stalled by a 2.7s wait.
+  M5.Display.setEpdMode(epd_mode_t::epd_fastest);
+  if (canvasReady_) {
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+  M5.Display.display();
+  hasRendered_ = false;
+}
+
 void DisplayUI::resetFullRefreshTimer(uint32_t nowMs) {
   lastFullRefreshMs_ = nowMs;
 }
