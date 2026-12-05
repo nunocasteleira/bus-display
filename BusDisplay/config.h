@@ -32,7 +32,7 @@ constexpr uint32_t LOOP_POLL_DELAY_MS = 20;             // 20ms (50Hz) keeps GT9
 constexpr int FETCH_WORKER_CORE = 0;                    // Run HTTPS/TLS on Core 0 alongside Wi-Fi/LwIP
 constexpr uint32_t FETCH_WORKER_STACK_BYTES = 10240;    // 10 KB stack for mbedTLS + filtered ArduinoJson
 constexpr uint32_t FETCH_WORKER_PRIORITY = 1;           // Same priority as loop(), below Wi-Fi/LwIP tasks
-constexpr uint32_t FETCH_WORKER_PARK_TIMEOUT_MS = 12000; // Max wait for active GET before sleep/shutdown
+constexpr uint32_t FETCH_WORKER_PARK_TIMEOUT_MS = 22000; // Covers worst-case 2x HTTP_TIMEOUT_MS retry before sleep/shutdown
 
 // Power management & sleep configuration (M5Stack PaperS3)
 constexpr uint32_t CPU_FREQ_MHZ = 80;                   // 80 MHz cuts active power draw while keeping WiFi/EPD fast

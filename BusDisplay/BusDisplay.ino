@@ -212,6 +212,11 @@ bool isFetchBusy() {
   return fetchCoord.isBusy();
 }
 
+bool hasFetchWorkOrCompletion() {
+  ScopedMutexLock lock(fetchMutex);
+  return fetchCoord.hasActivityOrCompletion();
+}
+
 bool isFetchInFlight() {
   ScopedMutexLock lock(fetchMutex);
   return fetchCoord.isInFlight();
@@ -559,11 +564,15 @@ void fetchWorkerTask(void*) {
 void shutdownForLowBattery(int batteryPercent, int batteryMv) {
   Serial.printf("Low battery cutoff triggered (%d mV, %d%%) — powering off\n",
                 batteryMv, batteryPercent);
-  parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS);
-  stcpClient.resetConnection();
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-  setWifiSuspended(false);
+  // Only touch shared stcpClient / Wi-Fi if Core 0 actually parked cleanly;
+  // otherwise skip teardown and proceed directly to hardware power-off so we
+  // never race against an active socket on a dying battery.
+  if (parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS)) {
+    stcpClient.resetConnection();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    setWifiSuspended(false);
+  }
   if (M5.Rtc.isEnabled()) {
     M5.Rtc.disableIRQ();
     M5.Rtc.clearIRQ();
@@ -610,7 +619,11 @@ void enterOvernightStandby() {
   Serial.printf("Entering overnight standby until %02d:%02d (battery=%d%%)\n",
                 QUIET_HOURS_END_HOUR, QUIET_HOURS_END_MINUTE, batteryPercent);
 
-  parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS);
+  if (!parkFetchWorker(FETCH_WORKER_PARK_TIMEOUT_MS)) {
+    releaseFetchWorkerPark();
+    Serial.println("WARNING: Deferring overnight standby until Core-0 fetch worker stops");
+    return;
+  }
 
   // Align BM8563 with local system clock right before arming the alarm.
   struct tm localTm = {};
@@ -813,8 +826,9 @@ void checkPowerAndBattery(uint32_t nowMs) {
 }
 
 void runBatteryLightSleep(uint32_t sleepMs) {
-  // Never enter Light Sleep while a touch or Core-0 fetch is active.
-  if (touchPoller.isTouchActive() || digitalRead(TOUCH_INT_PIN) == LOW || isFetchBusy()) {
+  // Never enter Light Sleep while a touch, Core-0 fetch, or unconsumed completion awaits UI.
+  if (touchPoller.isTouchActive() || digitalRead(TOUCH_INT_PIN) == LOW ||
+      hasFetchWorkOrCompletion()) {
     return;
   }
 
@@ -824,14 +838,15 @@ void runBatteryLightSleep(uint32_t sleepMs) {
     M5.Display.waitDisplay();
   }
 
-  if (touchPoller.isTouchActive() || digitalRead(TOUCH_INT_PIN) == LOW || isFetchBusy()) {
+  if (touchPoller.isTouchActive() || digitalRead(TOUCH_INT_PIN) == LOW ||
+      hasFetchWorkOrCompletion()) {
     return;
   }
 
-  // Park the Core-0 fetch worker while Wi-Fi is stopped for Light Sleep.
+  // Atomically verify Core 0 is idle with no unconsumed completion before parking for sleep.
   {
     ScopedMutexLock lock(fetchMutex);
-    if (fetchCoord.isBusy()) {
+    if (fetchCoord.hasActivityOrCompletion()) {
       return;
     }
     fetchCoord.requestPark();
@@ -1139,7 +1154,7 @@ void loop() {
   if (currentPowerSource == power::PowerSource::Battery) {
     bool touchGrace = touchAwakeGrace.isWithinGrace(now, BATTERY_TOUCH_AWAKE_GRACE_MS);
     bool touchActive = touchPoller.isTouchActive() || (digitalRead(TOUCH_INT_PIN) == LOW);
-    bool currentlyBusy = isFetchBusy();
+    bool currentlyBusy = hasFetchWorkOrCompletion();
     bool wifiRetryNeeded = !lastKnownWifiConnected ||
                            (!isWifiSuspended() && !currentlyBusy && (WiFi.status() != WL_CONNECTED));
 

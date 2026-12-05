@@ -199,7 +199,9 @@ class FetchCoordinator {
   bool isParkRequested() const { return parkRequested_; }
   bool isInFlight() const { return inFlight_; }
   bool hasPending() const { return hasPending_; }
+  bool hasCompletion() const { return completion_.hasCompletion; }
   bool isBusy() const { return inFlight_ || hasPending_; }
+  bool hasActivityOrCompletion() const { return inFlight_ || hasPending_ || completion_.hasCompletion; }
 
   unsigned int consecutiveFailures() const { return consecutiveFailures_; }
   void resetConsecutiveFailures() { consecutiveFailures_ = 0; }

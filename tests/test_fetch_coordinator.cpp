@@ -34,10 +34,14 @@ void testBasicSubmitClaimComplete() {
 
   coord.recordJobFinished(JobOutcome::Updated, true, true, -62, 850, 5000);
   assert(!coord.isBusy());
+  assert(coord.hasCompletion());
+  assert(coord.hasActivityOrCompletion());
   assert(coord.consecutiveFailures() == 0);
 
   FetchCompletion done{};
   assert(coord.consumeCompletion(done));
+  assert(!coord.hasCompletion());
+  assert(!coord.hasActivityOrCompletion());
   assert(done.hasCompletion);
   assert(done.lastPageIndex == 1);
   assert(done.completedPageMask == pageBit(1));
