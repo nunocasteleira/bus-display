@@ -38,7 +38,7 @@ void DisplayUI::init() {
 }
 
 void DisplayUI::showBootScreen() {
-  M5.Display.setEpdMode(epd_mode_t::epd_text);
+  M5.Display.setEpdMode(epd_mode_t::epd_fastest);
   M5.Display.fillScreen(theme::COLOR_BG);
   M5.Display.setTextDatum(textdatum_t::top_left);
   M5.Display.setTextColor(theme::COLOR_INK);
@@ -286,9 +286,9 @@ bool DisplayUI::renderPage(const DisplayRenderState& state, bool forceFullRefres
     partialRefreshCount_ = 0;
     Serial.println("Full refresh (epd_quality)");
   } else {
-    M5.Display.setEpdMode(epd_mode_t::epd_fast);
+    M5.Display.setEpdMode(epd_mode_t::epd_fastest);
     partialRefreshCount_++;
-    Serial.printf("Fast partial refresh (epd_fast, %d/%d)\n",
+    Serial.printf("Fast partial refresh (epd_fastest, %d/%d)\n",
                   partialRefreshCount_, FULL_REFRESH_EVERY_N_PARTIALS);
   }
 

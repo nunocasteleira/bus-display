@@ -28,6 +28,12 @@ constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 20;       // Clear ghosting every 
 constexpr uint32_t WIFI_RECONNECT_INTERVAL_MS = 15000;  // 15s between non-blocking reconnects
 constexpr uint32_t LOOP_POLL_DELAY_MS = 20;             // 20ms (50Hz) keeps GT911 well below 128ms flush threshold
 
+// Core-0 FreeRTOS background fetch worker configuration
+constexpr int FETCH_WORKER_CORE = 0;                    // Run HTTPS/TLS on Core 0 alongside Wi-Fi/LwIP
+constexpr uint32_t FETCH_WORKER_STACK_BYTES = 10240;    // 10 KB stack for mbedTLS + filtered ArduinoJson
+constexpr uint32_t FETCH_WORKER_PRIORITY = 1;           // Same priority as loop(), below Wi-Fi/LwIP tasks
+constexpr uint32_t FETCH_WORKER_PARK_TIMEOUT_MS = 22000; // Covers worst-case 2x HTTP_TIMEOUT_MS retry before sleep/shutdown
+
 // Power management & sleep configuration (M5Stack PaperS3)
 constexpr uint32_t CPU_FREQ_MHZ = 80;                   // 80 MHz cuts active power draw while keeping WiFi/EPD fast
 constexpr int USB_DET_PIN = 5;                          // GPIO5 USB_DET (~310 mV on USB, <150 mV on battery)
