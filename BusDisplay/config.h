@@ -28,4 +28,31 @@ constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 20;       // Clear ghosting every 
 constexpr uint32_t WIFI_RECONNECT_INTERVAL_MS = 15000;  // 15s between non-blocking reconnects
 constexpr uint32_t LOOP_POLL_DELAY_MS = 20;             // 20ms (50Hz) keeps GT911 well below 128ms flush threshold
 
+// Power management & sleep configuration (M5Stack PaperS3)
+constexpr uint32_t CPU_FREQ_MHZ = 80;                   // 80 MHz cuts active power draw while keeping WiFi/EPD fast
+constexpr int USB_DET_PIN = 5;                          // GPIO5 USB_DET (~310 mV on USB, <150 mV on battery)
+constexpr int USB_DET_THRESHOLD_MV = 150;               // ADC threshold (mV) to detect external USB power
+constexpr int TOUCH_INT_PIN = 48;                       // GPIO48 GT911 active-low touch interrupt (Light Sleep wake)
+
+constexpr int LOW_BATTERY_CUTOFF_MV = 3400;             // ~5% LiPo cutoff before graceful power-off
+constexpr int LOW_BATTERY_CONSECUTIVE_SAMPLES = 3;      // Debounce transient ADC / WiFi TX dips
+constexpr uint32_t BATTERY_CHECK_INTERVAL_MS = 10000;   // 10s battery/USB telemetry polling interval
+
+constexpr uint32_t BATTERY_TOUCH_AWAKE_GRACE_MS = 5000; // Stay awake 5s after a touch for instant multi-tap UX
+constexpr uint32_t MIN_LIGHT_SLEEP_MS = 3000;           // Stay awake for <3s remainders; every manual Light Sleep stops WiFi
+constexpr uint32_t MAX_LIGHT_SLEEP_MS = 60000;          // Cap single light sleep so telemetry stays fresh
+constexpr uint32_t WIFI_WAKE_CONNECT_TIMEOUT_MS = 6000; // Timeout when resuming WiFi after light sleep
+
+// Local time & overnight quiet hours (Porto / Europe/Lisbon)
+constexpr const char* TIMEZONE_POSIX = "WET0WEST,M3.5.0/1,M10.5.0";
+constexpr const char* NTP_SERVER_1 = "pool.ntp.org";
+constexpr const char* NTP_SERVER_2 = "time.nist.gov";
+constexpr uint32_t NTP_SYNC_INTERVAL_MS = 21600000;     // Re-sync BM8563 RTC every 6 hours
+
+constexpr int QUIET_HOURS_START_HOUR = 1;               // 01:00 overnight power-off on battery
+constexpr int QUIET_HOURS_START_MINUTE = 0;
+constexpr int QUIET_HOURS_END_HOUR = 6;                 // 06:00 BM8563 RTC alarm wakeup
+constexpr int QUIET_HOURS_END_MINUTE = 0;
+constexpr uint32_t QUIET_HOURS_WAKE_GRACE_MS = 300000;  // 5m active window if manually woken during quiet hours
+
 #endif  // CONFIG_H

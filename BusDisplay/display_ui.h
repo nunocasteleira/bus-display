@@ -28,6 +28,8 @@ class DisplayUI {
   void init();
   void showBootScreen();
   void showBootStatus(const char* msg, int y);
+  void showNightStandbyScreen(int wakeHour, int wakeMinute, int batteryPercent);
+  void showLowBatteryScreen(int batteryPercent, int batteryMilliVolts);
 
   // Returns true if the e-ink panel was updated, false if skipped by dirty-check.
   bool renderPage(const DisplayRenderState& state, bool forceFullRefresh, uint32_t nowMs);

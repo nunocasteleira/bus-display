@@ -2,6 +2,7 @@
 
 #include <M5Unified.h>
 #include <algorithm>
+#include <cstdio>
 
 #include "runtime_utils.h"
 #include "theme.h"
@@ -12,6 +13,12 @@ namespace {
 constexpr int BOOT_TITLE_X = 48;
 constexpr int BOOT_TITLE_Y = 56;
 constexpr int BOOT_STATUS_X = 48;
+
+void drawBoldCentered(LovyanGFX& gfx, const char* text, int cx, int y) {
+  gfx.setTextDatum(textdatum_t::middle_center);
+  gfx.drawString(text, cx, y);
+  gfx.drawString(text, cx + 1, y);
+}
 
 }  // namespace
 
@@ -47,6 +54,105 @@ void DisplayUI::showBootStatus(const char* msg, int y) {
   M5.Display.setTextColor(theme::COLOR_CHARCOAL);
   M5.Display.drawString(msg, BOOT_STATUS_X, y);
   M5.Display.display();
+}
+
+void DisplayUI::showNightStandbyScreen(int wakeHour, int wakeMinute, int batteryPercent) {
+  LovyanGFX& gfx = canvasReady_ ? static_cast<LovyanGFX&>(canvas_) : static_cast<LovyanGFX&>(M5.Display);
+  const int cx = theme::SCREEN_W / 2;
+
+  gfx.fillScreen(theme::COLOR_BG);
+
+  // Minimalist crescent moon icon
+  gfx.fillCircle(cx, 152, 28, theme::COLOR_INK);
+  gfx.fillCircle(cx + 12, 144, 24, theme::COLOR_BG);
+
+  gfx.setFont(&fonts::lgfxJapanGothic_28);
+  gfx.setTextColor(theme::COLOR_INK);
+  drawBoldCentered(gfx, "Modo noturno", cx, 224);
+
+  gfx.fillRect(cx - 140, 260, 280, 2, theme::COLOR_RULE);
+
+  char wakeBuf[64];
+  std::snprintf(wakeBuf, sizeof(wakeBuf), "Próxima atualização às %02d:%02d", wakeHour, wakeMinute);
+  gfx.setFont(&fonts::lgfxJapanGothic_24);
+  gfx.setTextColor(theme::COLOR_CHARCOAL);
+  gfx.setTextDatum(textdatum_t::middle_center);
+  gfx.drawString(wakeBuf, cx, 304);
+
+  gfx.setFont(&fonts::lgfxJapanGothic_20);
+  gfx.setTextColor(theme::COLOR_MUTED);
+  gfx.drawString("Prima o botão lateral para consultar agora", cx, 356);
+
+  if (batteryPercent >= 0) {
+    char battBuf[32];
+    std::snprintf(battBuf, sizeof(battBuf), "Bateria: %d%%", batteryPercent);
+    gfx.setFont(&fonts::FreeSansBold12pt7b);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString(battBuf, cx, 444);
+  }
+
+  M5.Display.setEpdMode(epd_mode_t::epd_quality);
+  if (canvasReady_) {
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+  M5.Display.display();
+  M5.Display.waitDisplay();
+  hasRendered_ = false;
+}
+
+void DisplayUI::showLowBatteryScreen(int batteryPercent, int batteryMilliVolts) {
+  LovyanGFX& gfx = canvasReady_ ? static_cast<LovyanGFX&>(canvas_) : static_cast<LovyanGFX&>(M5.Display);
+  const int cx = theme::SCREEN_W / 2;
+
+  gfx.fillScreen(theme::COLOR_BG);
+
+  // Minimalist low-battery glyph
+  constexpr int bw = 76;
+  constexpr int bh = 40;
+  const int bx = cx - bw / 2;
+  const int by = 132;
+  gfx.drawRect(bx, by, bw, bh, theme::COLOR_INK);
+  gfx.drawRect(bx + 1, by + 1, bw - 2, bh - 2, theme::COLOR_INK);
+  gfx.drawRect(bx + 2, by + 2, bw - 4, bh - 4, theme::COLOR_INK);
+  gfx.fillRect(bx + bw, by + 11, 7, 18, theme::COLOR_INK);
+  gfx.fillRect(bx + 6, by + 6, 8, bh - 12, theme::COLOR_INK);
+
+  gfx.setFont(&fonts::lgfxJapanGothic_28);
+  gfx.setTextColor(theme::COLOR_INK);
+  drawBoldCentered(gfx, "Bateria fraca", cx, 224);
+
+  gfx.fillRect(cx - 140, 260, 280, 2, theme::COLOR_RULE);
+
+  gfx.setFont(&fonts::lgfxJapanGothic_24);
+  gfx.setTextColor(theme::COLOR_CHARCOAL);
+  gfx.setTextDatum(textdatum_t::middle_center);
+  gfx.drawString("Ligue o carregador USB-C", cx, 308);
+
+  char detailBuf[48];
+  if (batteryPercent >= 0 && batteryMilliVolts > 0) {
+    std::snprintf(
+        detailBuf, sizeof(detailBuf), "%d.%02d V  (%d%%)",
+        batteryMilliVolts / 1000, (batteryMilliVolts % 1000) / 10, batteryPercent);
+  } else if (batteryMilliVolts > 0) {
+    std::snprintf(
+        detailBuf, sizeof(detailBuf), "%d.%02d V",
+        batteryMilliVolts / 1000, (batteryMilliVolts % 1000) / 10);
+  } else {
+    detailBuf[0] = '\0';
+  }
+  if (detailBuf[0] != '\0') {
+    gfx.setFont(&fonts::FreeSansBold12pt7b);
+    gfx.setTextColor(theme::COLOR_MUTED);
+    gfx.drawString(detailBuf, cx, 372);
+  }
+
+  M5.Display.setEpdMode(epd_mode_t::epd_quality);
+  if (canvasReady_) {
+    canvas_.pushSprite(&M5.Display, 0, 0);
+  }
+  M5.Display.display();
+  M5.Display.waitDisplay();
+  hasRendered_ = false;
 }
 
 void DisplayUI::resetFullRefreshTimer(uint32_t nowMs) {

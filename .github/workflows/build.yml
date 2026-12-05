@@ -59,6 +59,11 @@ jobs:
           /tmp/test_runtime_utils
 
           g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
+            tests/test_power_policy.cpp \
+            -o /tmp/test_power_policy
+          /tmp/test_power_policy
+
+          g++ -std=c++17 -Wall -Wextra -Werror -IBusDisplay \
             tests/test_stop_cache.cpp \
             -o /tmp/test_stop_cache
           /tmp/test_stop_cache
