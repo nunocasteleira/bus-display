@@ -38,7 +38,7 @@ Build a real-time bus timetable display using Go (attempted) then Arduino, showi
 | Battery ADC | Analog | GPIO3 | Battery voltage monitoring |
 | Buzzer | PWM | GPIO21 | Audio feedback |
 | SD Card | SPI | CS=47, SCK=39, MOSI=38, MISO=40 | Storage |
-| USB Detection | Digital | GPIO5 | USB power detect (>0.2V) |
+| USB Detection | Analog (ADC1) | GPIO5 | USB power detect (~310 mV on USB vs <150 mV on battery; use `analogReadMilliVolts(5)`, NOT `digitalRead(5)`) |
 
 #### Grove Port (HC1.25-4P)
 | Pin | GPIO | Function |
@@ -123,6 +123,13 @@ The e-ink display uses:
 - **Ghosting:** Partial updates can cause ghosting, full refresh clears it
 - **Power:** Low power when static, higher during refresh
 - **Lifespan:** Limited refresh cycles (~millions)
+
+### 5. PaperS3 Power & USB-CDC Hardware Findings (Verified on Device)
+- **USB-CDC Backpressure (`HWCDC`):** With `CDCOnBoot=cdc`, plugging into a host without an active serial monitor causes `HWCDC::write()` to block ~2.0 s per `Serial.printf()` once the host buffer fills. Always call `Serial.setTxTimeoutMs(0)` under `#if ARDUINO_USB_CDC_ON_BOOT`.
+- **`GPIO5` (`USB_DET`) is Analog, Not Digital:** On USB power, `GPIO5` measures `~310 mV` via `analogReadMilliVolts(5)` (below ESP32-S3's digital `VIH`), so `digitalRead(5)` reads `0`. Use `analogReadMilliVolts(5) >= 150 || M5.Power.isCharging()` to detect external USB power even after charging finishes at 100%.
+- **Light Sleep + `GPIO48` Touch Wake:** `GPIO48` is outside the RTC IO range (GPIO0–21), so touch wakes from Light Sleep via `gpio_wakeup_enable(GPIO_NUM_48, GPIO_INTR_LOW_LEVEL)` + `esp_sleep_enable_gpio_wakeup()`, but cannot wake from Deep Sleep. Stopping WiFi (`esp_wifi_stop()`) before `esp_light_sleep_start()` avoids modem wake overhead and resumes cleanly in ~1.2 s (`esp_wifi_start()` + `esp_wifi_connect()`).
+- **USB Re-enumeration After Light Sleep:** Plugging USB-C into a host while the ESP32-S3 is in Light Sleep causes the host to miss the initial USB handshake. Pulsing `USB_SERIAL_JTAG.conf0` (`dp_pullup` / `usb_pad_enable`) on `Battery → USB` transition forces clean host re-enumeration without rebooting.
+- **Overnight BM8563 Alarm (`M5.Power.timerSleep(rtc_time_t)`):** Stores local Europe/Lisbon time in the BM8563 via NTP (`WET0WEST,M3.5.0/1,M10.5.0`) and pulses `GPIO44` to cut the main battery rail until 06:00. Only invoke on battery (cannot cut USB 5V rail).
 
 ---
 

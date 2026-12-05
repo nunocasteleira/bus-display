@@ -14,7 +14,8 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 - ✅ **Grouped by Line (`Por linha`, default)** & **Chronological (`Ordem`)** views — toggle instantly from cache
 - ✅ Dynamic collision-free monochrome route badges (5 high-contrast e-ink styles consistent across columns)
 - ✅ Top status rail with live indicator, `STCP · HH:MM`, page dots, view-mode switch, battery `%`/charging, and WiFi bars
-- ✅ Auto-cycling pages (30s per page) & 60s per-stop cache refresh with WiFi modem sleep
+- ✅ Auto-cycling pages (30s per page) & 60s per-stop cache refresh at 80 MHz CPU with WiFi modem sleep
+- ✅ Automatic USB vs. battery power management (`GPIO5` ADC detection): continuous live mode on USB, ESP32-S3 Light Sleep + `GPIO48` touch wake on battery, overnight `01:00–06:00` BM8563 RTC power-off, and `3.40 V` low-battery cutoff
 - ✅ Gentle partial refreshes (`epd_fast`) with periodic full refreshes (`epd_quality` every 15 min / 20 partials)
 - ✅ Direct GT911 touchscreen poller (top-rail mode toggle + left/middle/right body zones)
 - ✅ Portuguese language interface with UTF-8 support
@@ -82,6 +83,7 @@ bus-display/
 │   ├── display_ui.{h,cpp}         # Offscreen PSRAM M5Canvas renderer & EPD refresh scheduler
 │   ├── text_utils.{h,cpp}         # UTF-8 truncation & Porto DST time formatting
 │   ├── runtime_utils.h            # RSSI bars, retry backoff, wrap-safe timers
+│   ├── power_policy.h             # USB/battery classification, quiet hours, sleep scheduling, low-battery debounce
 │   ├── credentials.h              # Your WiFi credentials (gitignored)
 │   └── credentials.h.example      # Credentials template
 ├── tests/                         # Host-side C++17 unit tests (run in CI)
@@ -112,6 +114,13 @@ Touch resets the auto-cycle timer, allowing manual browsing without auto-switchi
 - **Dirty-Checking:** Skips e-ink updates completely when the rendered page state hash hasn't changed.
 - **Fast Partial Refresh (`epd_fast`):** Updates only changed pixels with zero full-screen flash for page cycling and view toggles.
 - **Full Refresh (`epd_quality`):** High-quality refresh on boot, every 20 partial refreshes / 15 minutes, or on middle-tap to clear accumulated ghosting.
+
+### Power Management (USB vs. Battery)
+- **80 MHz CPU + WiFi Modem Sleep:** Runs at 80 MHz with `WIFI_PS_MIN_MODEM` in both USB and battery modes.
+- **USB Detection (`GPIO5` ADC + Charger Status):** Automatically distinguishes external USB power (`GPIO5 >= 150 mV` or charging active) from battery operation—even once the battery reaches 100% and charging stops.
+- **Battery Light Sleep + Instant Touch Wake:** On battery, suspends WiFi (`esp_wifi_stop()`) and enters ESP32-S3 Light Sleep between scheduled 30s cycles / 60s refreshes, waking on either timer or screen touch (`GPIO48` active-low). Stays awake 5 seconds after any touch for snappy multi-tap browsing; cached page flips and view toggles render without powering up WiFi.
+- **Overnight Quiet Hours (`01:00–06:00`, Europe/Lisbon):** Syncs local time via NTP to the BM8563 RTC. On battery during quiet hours, displays *"Modo noturno"* and calls `M5.Power.timerSleep(06:00)` to cut main power until 06:00. Pressing the side button during quiet hours keeps the display active for a 5-minute grace window (reset on each touch) to check night buses.
+- **Low-Battery Cutoff:** On battery, after 3 consecutive readings `<= 3.40 V`, displays *"Bateria fraca — Ligue o carregador USB-C"* and powers off cleanly.
 
 ### On-Screen Display
 - Top utility rail: live indicator dot, `STCP · HH:MM` (or `Horário` for schedule-only feeds), page dots, `Por linha | Ordem` toggle, battery icon + `%` (with charging bolt), and WiFi signal bars (`WiFi Off` when disconnected)
