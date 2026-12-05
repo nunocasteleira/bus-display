@@ -18,7 +18,8 @@ Real-time bus timetable display for STCP (Porto, Portugal) using M5Stack PaperS3
 - ✅ Auto-cycling pages (30s per page) & 60s per-stop cache refresh at 80 MHz CPU with WiFi modem sleep
 - ✅ Automatic USB vs. battery power management (`GPIO5` ADC detection): continuous live mode on USB, ESP32-S3 Light Sleep + `GPIO48` touch wake on battery, overnight `01:00–06:00` BM8563 RTC power-off, and `3.40 V` low-battery cutoff
 - ✅ Fast partial refreshes (`epd_fastest`, ~0.85–0.97s) with periodic full refreshes (`epd_quality` every 15 min / 20 partials)
-- ✅ Direct GT911 touchscreen poller (top-rail mode toggle + left/middle/right body zones)
+- ✅ Direct GT911 touchscreen poller (top-rail mode toggle + left/middle/right body zones + 3s middle long-press for Maintenance Mode)
+- ✅ **Runtime Configuration & Web OTA (no USB needed):** Layered `NVS (Preferences)` → optional microSD `/config.json` boot import → compile-time defaults, plus on-demand Maintenance Mode (`WebServer` + `Update.h` `.bin` upload, QR code on e-ink, and automatic SoftAP fallback if WiFi fails at boot)
 - ✅ Portuguese language interface with UTF-8 support
 
 ## Quick Start
@@ -86,6 +87,10 @@ bus-display/
 │   ├── runtime_utils.h            # RSSI bars, retry backoff, wrap-safe timers
 │   ├── fetch_coordinator.h        # Core-0/Core-1 fetch request coalescing, cancellation, and sleep parking state machine
 │   ├── power_policy.h             # USB/battery classification, quiet hours, sleep scheduling, low-battery debounce
+│   ├── touch_gesture.h            # Pure press/hold gesture tracker (instant taps + 3s middle long-press)
+│   ├── runtime_config.{h,cpp}     # Runtime config model, validation, JSON serialization & secret redaction
+│   ├── config_store.{h,cpp}       # NVS (Preferences) persistence + optional microSD /config.json boot import
+│   ├── maintenance_portal.{h,cpp} # On-demand Web UI (stops/timing/WiFi) + streaming .bin OTA + SoftAP captive portal
 │   ├── credentials.h              # Your WiFi credentials (gitignored)
 │   └── credentials.h.example      # Credentials template
 ├── tests/                         # Host-side C++17 unit tests (run in CI)
@@ -107,10 +112,11 @@ The display automatically cycles through pages every 30 seconds, showing up to 5
 ### Touchscreen Controls
 - **Tap Top Rail Switch (`Por linha` / `Ordem`)** → Toggle Grouped ↔ Chronological view instantly from cache (no network fetch)
 - **Tap Left Third (body)** → Previous page (instant from cache + `epd_fastest`)
-- **Tap Middle Third (body)** → Force full refresh + fetch new data (`epd_quality`, clears ghosting)
+- **Short Tap Middle Third (body)** → Force full refresh + fetch new data (`epd_quality`, clears ghosting)
+- **Long-Press Middle Third (3 seconds)** → Enter **Maintenance Mode** (Web UI + OTA firmware upload + QR code)
 - **Tap Right Third (body)** → Next page (instant from cache + `epd_fastest`)
 
-Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for 30 seconds.
+Touch resets the auto-cycle timer, allowing manual browsing without auto-switching for the configured cycle interval.
 
 ### Refresh Modes
 - **Dirty-Checking:** Skips e-ink updates completely when the rendered page state hash hasn't changed.
@@ -133,22 +139,45 @@ Touch resets the auto-cycle timer, allowing manual browsing without auto-switchi
 
 ## Configuration
 
-### Changing Bus Stops
-Edit `STOP_PAIRS[]` in `BusDisplay/config.h` (`NUM_PAGES` updates automatically):
+### Runtime Configuration & OTA Updates (Recommended — No USB Needed)
+The firmware uses a layered configuration chain:
+1. **NVS (`Preferences`)** — saved from the on-demand Web UI (persists across reboots and OTA updates).
+2. **microSD `/config.json` (optional)** — checked once at boot (SPI `CS=47, SCK=39, MOSI=38, MISO=40`) and automatically imported into NVS whenever its content hash changes, then unmounted immediately so the SD slot draws no power.
+3. **Compile-time defaults** — `BusDisplay/config.h` and `BusDisplay/credentials.h`.
+
+**Entering Maintenance Mode (zero battery impact during normal use):**
+- **On your Wi-Fi:** Hold the **middle third** of the screen for **3 seconds**. The display parks background fetches, starts a local web server (`http://<ip>/` and `http://busdisplay.local/`), and shows a scannable QR code on the e-ink screen.
+- **If Wi-Fi fails at boot:** Automatically opens a temporary SoftAP (`BusDisplay-Setup`) secured with a freshly generated 8-digit PIN + Wi-Fi QR code on screen (`http://192.168.4.1/` with captive portal).
+- **Exiting:** Tap the screen, click *Sair da manutenção*, or wait 5 minutes of inactivity to return automatically to normal low-power display mode.
+
+**Over-the-Air (OTA) Firmware Updates:**
+1. Export a compiled `.bin` (PaperS3's default `app3M_fat9M_16MB` partition table includes dual 3 MB `app0`/`app1` OTA slots):
+   ```bash
+   arduino-cli compile --fqbn m5stack:esp32:m5stack_papers3 --export-binaries BusDisplay
+   ```
+2. Open Maintenance Mode, select `BusDisplay/build/m5stack.esp32.m5stack_papers3/BusDisplay.ino.bin`, and click **Enviar & Atualizar Firmware** (~23 s over Wi-Fi, automatic reboot with no USB cable or power-button press).
+
+**Optional microSD `/config.json` Example:**
+```json
+{
+  "stop_pairs": [["PPR2", "PPR1"], ["STLZ1", "STLZ2"]],
+  "update_interval_s": 60,
+  "cycle_interval_s": 30,
+  "quiet_hours_start": "01:00",
+  "quiet_hours_end": "06:00",
+  "wifi_ssid": "Your24GHzWiFi",
+  "wifi_password": "YourPassword"
+}
+```
+All fields are optional (partial files overlay only the fields provided).
+
+### Changing Compile-Time Defaults
+Edit `STOP_PAIRS[]` and intervals in `BusDisplay/config.h` (`NUM_PAGES` updates automatically):
 ```cpp
 constexpr StopPair STOP_PAIRS[] = {
   {"YOUR_LEFT_1", "YOUR_RIGHT_1"},
   {"YOUR_LEFT_2", "YOUR_RIGHT_2"}
 };
-```
-
-### Adjusting Update Intervals
-Edit `BusDisplay/config.h`:
-```cpp
-constexpr uint32_t UPDATE_INTERVAL_MS = 60000;          // 60s per-stop cache TTL & refresh
-constexpr uint32_t CYCLE_INTERVAL_MS = 30000;           // 30s page rotation
-constexpr uint32_t FULL_REFRESH_INTERVAL_MS = 900000;   // 15m full refresh to clear ghosting
-constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 20;       // Clear ghosting every 20 partials
 ```
 
 ## Project Status
