@@ -39,8 +39,7 @@ constexpr int LOW_BATTERY_CONSECUTIVE_SAMPLES = 3;      // Debounce transient AD
 constexpr uint32_t BATTERY_CHECK_INTERVAL_MS = 10000;   // 10s battery/USB telemetry polling interval
 
 constexpr uint32_t BATTERY_TOUCH_AWAKE_GRACE_MS = 5000; // Stay awake 5s after a touch for instant multi-tap UX
-constexpr uint32_t MIN_LIGHT_SLEEP_MS = 1000;           // Avoid thrashing light sleep for <1s remainders
-constexpr uint32_t MIN_WIFI_STOP_SLEEP_MS = 3000;       // Stop WiFi radio during sleeps >= 3s
+constexpr uint32_t MIN_LIGHT_SLEEP_MS = 3000;           // Stay awake for <3s remainders; every manual Light Sleep stops WiFi
 constexpr uint32_t MAX_LIGHT_SLEEP_MS = 60000;          // Cap single light sleep so telemetry stays fresh
 constexpr uint32_t WIFI_WAKE_CONNECT_TIMEOUT_MS = 6000; // Timeout when resuming WiFi after light sleep
 

@@ -233,9 +233,9 @@ bool getCurrentLocalTime(int& outHour, int& outMinute) {
   return false;
 }
 
-void suspendWifiForSleep() {
+bool suspendWifiForSleep() {
   if (wifiSuspendedForSleep) {
-    return;
+    return true;
   }
   stcpClient.resetConnection();
   bool connected = (WiFi.status() == WL_CONNECTED);
@@ -246,9 +246,10 @@ void suspendWifiForSleep() {
   esp_err_t err = esp_wifi_stop();
   if (err == ESP_OK || err == ESP_ERR_WIFI_NOT_INIT) {
     wifiSuspendedForSleep = true;
-  } else {
-    Serial.printf("WARNING: esp_wifi_stop() failed (%d)\n", static_cast<int>(err));
+    return true;
   }
+  Serial.printf("WARNING: esp_wifi_stop() failed (%d)\n", static_cast<int>(err));
+  return false;
 }
 
 bool ensureWifiConnected(uint32_t timeoutMs) {
@@ -543,8 +544,9 @@ void runBatteryLightSleep(uint32_t sleepMs) {
     return;
   }
 
-  if (power::shouldSuspendWifiForSleep(sleepMs, MIN_WIFI_STOP_SLEEP_MS)) {
-    suspendWifiForSleep();
+  // ESP-IDF requires Wi-Fi to be stopped before every manual Light Sleep.
+  if (!suspendWifiForSleep()) {
+    return;
   }
 
   if (touchPoller.isTouchActive() || digitalRead(TOUCH_INT_PIN) == LOW) {

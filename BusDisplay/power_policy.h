@@ -175,10 +175,6 @@ inline uint32_t computeNextLightSleepMs(const SleepScheduleInput& in) {
   return nextMs;
 }
 
-inline bool shouldSuspendWifiForSleep(uint32_t sleepMs, uint32_t minWifiStopSleepMs) {
-  return sleepMs >= minWifiStopSleepMs;
-}
-
 }  // namespace power
 
 #endif  // POWER_POLICY_H

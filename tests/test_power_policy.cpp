@@ -123,7 +123,6 @@ void testComputeNextLightSleepMs() {
   using power::PowerSource;
   using power::SleepScheduleInput;
   using power::computeNextLightSleepMs;
-  using power::shouldSuspendWifiForSleep;
 
   SleepScheduleInput base = {
       PowerSource::Battery,
@@ -138,7 +137,7 @@ void testComputeNextLightSleepMs() {
       false,   // wifiRetryNeeded
       100000,  // lastWifiReconnectMs
       15000,   // wifiReconnectIntervalMs
-      1000,    // minSleepMs
+      3000,    // minSleepMs
       60000    // maxSleepMs
   };
 
@@ -174,20 +173,20 @@ void testComputeNextLightSleepMs() {
   refreshSoon.lastUpdateMs = 50000;
   assert(computeNextLightSleepMs(refreshSoon) == 10000);
 
-  // Below minSleepMs -> stay awake instead of thrashing sleep
+  // Below minSleepMs (e.g. 2999ms left) -> stay awake instead of stopping Wi-Fi for a tiny sleep
   auto tinyLeft = base;
-  tinyLeft.lastCycleMs = 70500;  // 500ms left
+  tinyLeft.lastCycleMs = 72999;  // 2999ms left
   assert(computeNextLightSleepMs(tinyLeft) == 0);
+
+  // Exact minSleepMs boundary -> eligible for Light Sleep
+  auto exactMin = base;
+  exactMin.lastCycleMs = 73000;  // 3000ms left
+  assert(computeNextLightSleepMs(exactMin) == 3000);
 
   // Already overdue -> 0
   auto overdue = base;
   overdue.lastCycleMs = 60000;
   assert(computeNextLightSleepMs(overdue) == 0);
-
-  // Wi-Fi suspend threshold
-  assert(!shouldSuspendWifiForSleep(2999, 3000));
-  assert(shouldSuspendWifiForSleep(3000, 3000));
-  assert(shouldSuspendWifiForSleep(30000, 3000));
 }
 
 }  // namespace
